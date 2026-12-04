@@ -110,3 +110,5 @@
 ## Next patch
 
 - [ ] `.github/workflows/ci.yml`: `timeout-minutes` on the jobs (r1 m8), with the shared template (chicago-transit too).
+
+- Review r2 minor (`_lots/lot28/reviews/winnipeg-transit-r2.md`): the route filter also accepts the route `key` (`src/wt.js:249-259`, `src/watch.js:36`): limit it to `number` and `badge-label`; the button does not retry during a 401/403 pause.
