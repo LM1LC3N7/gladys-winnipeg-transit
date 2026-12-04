@@ -9,17 +9,28 @@
 //   - one request at a time, 1 s at least between the starts of two, and
 //     never more than 50 in any sliding minute (the published limit is 100
 //     per key, per address and per minute);
-//   - per round: one request per watched stop number (two slots on the same
-//     stop share it); the advisories every 10 minutes, one request;
+//   - per round: the status of the service (one request), then one request
+//     per watched stop number (two slots on the same stop share it); the
+//     advisories every 10 minutes, one request;
 //   - the period is measured from the start of a round, never shorter than
 //     the interval (one minute at least): neither a restart (the time of the
 //     last attempt is in /data, written before the round), nor a
 //     reconnection, a saved but unchanged configuration, Discovery or the
 //     button reads sooner;
-//   - a 429 pauses both services (the limit is the key's), a 5xx or an
-//     unexpected status pauses that service (bounded, doubled, kept in
-//     /data, `Retry-After` kept when longer); a refused key is never sent
+//   - a 429 pauses every service (the limit is the key's); a 5xx or another
+//     unexpected status of a stop pauses that stop only (the others are read
+//     at each round), and the whole stop schedules only when every stop
+//     tried in a round (two at least) answered a 5xx, or on a 401/403 (the
+//     key or the address, never a stop); a 5xx or an unexpected status of the
+//     advisories or the status pauses that service. Bounded, doubled, kept in
+//     /data, `Retry-After` kept when longer. A refused key is never sent
 //     again until it changes or the button's retry succeeds.
+//
+// The status of the service: under an Emergency Service Plan (`esp-*`), the
+// documentation says the results may not be reliable and to stop there and
+// tell the users: no stop is read, the departure texts and the status say
+// so (the counter is left as it was, never 0). A failed status read never
+// holds the departures.
 //
 // The refused key: two salted 8-bit prints with different labels in /data
 // (never the key; one key in 65,536 shares both), and, in this process, the
@@ -49,6 +60,7 @@ import {
   MINUTE_CAP,
   MISSING_RETRY,
   PAUSE_429_FIRST,
+  PLAN_BELIEVED,
   PAUSE_5XX_FIRST,
   PAUSE_MAX,
   PAUSE_MIN,
@@ -63,9 +75,17 @@ import {
   STAMP_SKEW,
 } from './constants.js';
 import { normalizeConfig, watchKey } from './config.js';
-import { advisoriesUrl, getJson, readAdvisories, readSchedule, scheduleUrl } from './wt.js';
+import {
+  advisoriesUrl,
+  getJson,
+  readAdvisories,
+  readSchedule,
+  readServiceStatus,
+  scheduleUrl,
+  statusUrl,
+} from './wt.js';
 import { buildDevices, isOwnDevice, networkIds, watchIds } from './devices.js';
-import { M, configErrors, failure, formatTime, watchLabel } from './i18n.js';
+import { M, configErrors, failure, formatTime, t, watchLabel } from './i18n.js';
 import { createFileStore } from './store.js';
 import {
   advisoryText,
@@ -82,7 +102,7 @@ const RELOAD_DELAY = 10 * SECOND;
 const GLADYS_BOUND = 10 * SECOND;
 const STATUS_MAX = 1500;
 const LANGS = ['en', 'fr'];
-const SERVICES = ['schedule', 'advisories'];
+const SERVICES = ['schedule', 'advisories', 'status'];
 /** A persisted pause longer than this is not believed. */
 const PAUSE_BELIEVED = 2 * PAUSE_MAX;
 const PAUSE_KINDS = ['rate', 'server', 'http'];
@@ -90,6 +110,16 @@ const PRINT_LABELS = ['a', 'b'];
 
 const isTime = (value) => Number.isFinite(value) && value > 0;
 const isPrint = (value) => typeof value === 'string' && /^[0-9a-f]{2}$/.test(value);
+const ADVISORY_ID = /^[A-Za-z0-9_-]{1,40}$/;
+/** A pause the key may have caused: lifted by another key (m3). */
+const keyPause = (pause) =>
+  pause?.kind === 'rate' || (pause?.kind === 'http' && [401, 403].includes(pause.status));
+/** Doubled from `first`, `Retry-After` kept when longer, 1 min to 6 h. */
+function pauseLength(first, level, retryAfter) {
+  let duration = first * 2 ** (level - 1);
+  if (Number.isFinite(retryAfter) && retryAfter > duration) duration = retryAfter;
+  return Math.min(PAUSE_MAX, Math.max(PAUSE_MIN, duration));
+}
 
 export class WinnipegApp {
   constructor({
@@ -128,7 +158,14 @@ export class WinnipegApp {
     this.sentMono = [];
     this.inflight = null;
     /** Per service: the monotonic end of its pause, or null. */
-    this.pauseUntilMono = { schedule: null, advisories: null };
+    this.pauseUntilMono = { schedule: null, advisories: null, status: null };
+    /** Per stop number: `{ untilMono, level, kind, status }`, a stop in pause (5xx, 400). */
+    this.stopPauses = new Map();
+    /** The last status read: `{ value, plan, message, readMono }`; and the last failure since. */
+    this.serviceStatus = null;
+    this.statusFailure = null;
+    /** Aborted by a stop or a new configuration: the request in flight is cut. */
+    this.abort = new AbortController();
     /** The monotonic time of the last request with the key (button spacing). */
     this.lastKeyedMono = null;
     /** The key the service last accepted in this process. */
@@ -179,7 +216,9 @@ export class WinnipegApp {
       salt: randomBytes(16).toString('hex'),
       refused: null,
       pause: {},
+      stopPause: {},
       advisories: null,
+      advisoriesAt: null,
     };
   }
 
@@ -249,8 +288,15 @@ export class WinnipegApp {
 
   async stop() {
     this.gen += 1;
+    this.cutRequest();
     this.cancelTimers();
     await this.persist();
+  }
+
+  /** Cuts the request in flight (its answer would go quiet anyway). */
+  cutRequest() {
+    this.abort.abort();
+    this.abort = new AbortController();
   }
 
   /** Waits for the start in progress and the request in flight (tests). */
@@ -296,6 +342,7 @@ export class WinnipegApp {
   async applyConfig(raw) {
     this.gen += 1;
     const gen = this.gen;
+    this.cutRequest();
     this.cancelTimers();
     const config = normalizeConfig(raw);
     this.config = config;
@@ -306,12 +353,14 @@ export class WinnipegApp {
       this.logger.warn(`Configuration: field ${error.field} refused (${error.code})`);
     }
     // The key changed since the previous configuration: a refusal of the old
-    // one never holds the new one, nor do the pauses of the old one.
+    // one never holds the new one, nor do the pauses the key may have caused
+    // (429, 401, 403). A server error is the service's: its pause holds.
     if (this.lastKey !== undefined && this.lastKey !== config.key) {
       this.persisted.refused = null;
       // Typed in this process: tried, whatever prints a /data read back later holds.
       this.refusedKey = null;
       for (const service of SERVICES) {
+        if (!keyPause(this.persisted.pause[service])) continue;
         this.pauseUntilMono[service] = null;
         delete this.persisted.pause[service];
       }
@@ -363,14 +412,41 @@ export class WinnipegApp {
       // Another stop: read soon, never sooner than the minimum interval.
       wait = Math.max(0, this.lastAttemptMono + REFRESH_MIN * SECOND - mono);
     }
+    const keyPrint = this.keyPrints(config.key)?.a ?? null;
     for (const service of SERVICES) {
       const pause = this.persisted.pause[service];
       if (!pause || !isTime(pause.until) || pause.until <= wall) continue;
       if (pause.until - wall > PAUSE_BELIEVED) continue;
+      // A pause of another key (429, 401, 403) does not hold this one; the
+      // same 8-bit print (1 in 256) keeps it: the safe side.
+      if (keyPause(pause) && pause.print && pause.print !== keyPrint) continue;
       const until = mono + (pause.until - wall);
       if (this.pauseUntilMono[service] === null || this.pauseUntilMono[service] < until) {
         this.pauseUntilMono[service] = until;
       }
+    }
+    // The pauses of the stops, kept in /data under a salted print of each stop.
+    for (const watch of config.watches) {
+      if (this.stopPauses.has(watch.id)) continue;
+      const p = this.persisted.stopPause[this.stopPrint(watch.id)];
+      if (!p) continue;
+      const believed = isTime(p.until) && p.until > wall && p.until - wall <= PAUSE_BELIEVED;
+      this.stopPauses.set(watch.id, {
+        untilMono: believed ? mono + (p.until - wall) : null,
+        level: p.level,
+        kind: p.kind,
+        status: p.status,
+      });
+    }
+    this.syncStopPauses();
+    // The advisories keep their pace across a restart (time of the last read in /data).
+    const lastAdvisories = this.persisted.advisoriesAt;
+    if (this.advisoriesDue === null && lastAdvisories && lastAdvisories.at <= wall) {
+      const delay = this.advisoriesDelay(lastAdvisories.level);
+      this.advisoriesDue = {
+        dueMono: mono + Math.min(delay, lastAdvisories.at + delay - wall),
+        level: lastAdvisories.level,
+      };
     }
     this.nextDueMono = mono + wait;
     await this.updateStatus(gen);
@@ -457,16 +533,33 @@ export class WinnipegApp {
       persisted.pause[service] = {
         until: isTime(p.until) ? p.until : null,
         kind: PAUSE_KINDS.includes(p.kind) ? p.kind : 'rate',
-        status: Number.isInteger(p.status) && p.status >= 100 && p.status <= 599 ? p.status : null,
+        status: readStatusCode(p.status),
         level429: level(p.level429),
         level5xx: level(p.level5xx),
+        ...(isPrint(p.print) ? { print: p.print } : {}),
+      };
+    }
+    for (const [print, p] of Object.entries(object(data.stopPause)).slice(0, 10)) {
+      if (!/^[0-9a-f]{16}$/.test(print) || !p || typeof p !== 'object') continue;
+      persisted.stopPause[print] = {
+        until: isTime(p.until) ? p.until : null,
+        level: Number.isInteger(p.level) && p.level >= 1 && p.level <= 30 ? p.level : 1,
+        kind: ['server', 'http'].includes(p.kind) ? p.kind : 'server',
+        status: readStatusCode(p.status),
+      };
+    }
+    const at = object(data.advisoriesAt);
+    if (isTime(at.at)) {
+      persisted.advisoriesAt = {
+        at: at.at,
+        level: Number.isInteger(at.level) && at.level >= 0 && at.level <= 10 ? at.level : 0,
       };
     }
     const advisories = object(data.advisories);
     if (advisories.seen) {
       const seen = {};
       for (const [id, at] of Object.entries(object(advisories.seen)).slice(0, SEEN_MAX)) {
-        if (/^\d{1,9}$/.test(id) && isTime(at)) seen[id] = at;
+        if (ADVISORY_ID.test(id) && isTime(at)) seen[id] = at;
       }
       persisted.advisories = { seen };
     }
@@ -526,6 +619,11 @@ export class WinnipegApp {
     if (mem.advisories) {
       file.advisories = { seen: { ...(file.advisories?.seen ?? {}), ...mem.advisories.seen } };
     }
+    if (mem.advisoriesAt && !(file.advisoriesAt?.at >= mem.advisoriesAt.at)) {
+      file.advisoriesAt = mem.advisoriesAt;
+    }
+    // The pauses of the stops of memory, under the salt of the file.
+    this.syncStopPauses();
     // The maps of memory follow the salt of the file.
     for (const watch of this.config?.watches ?? []) {
       const wk = watchKey(watch);
@@ -544,6 +642,30 @@ export class WinnipegApp {
       .update(JSON.stringify([this.persisted.salt, watch.slot, watch.id]))
       .digest('hex')
       .slice(0, 32);
+  }
+
+  /** A salted print of a stop number: never the stop in clear in /data. */
+  stopPrint(id) {
+    return createHash('sha256')
+      .update(`${this.persisted.salt}\u0000stop\u0000${id}`)
+      .digest('hex')
+      .slice(0, 16);
+  }
+
+  /** /data follows the pauses of the stops kept in memory. */
+  syncStopPauses() {
+    const wall = this.now();
+    const mono = this.monotonic();
+    const out = {};
+    for (const [id, p] of this.stopPauses) {
+      out[this.stopPrint(id)] = {
+        until: p.untilMono === null ? null : wall + (p.untilMono - mono),
+        level: p.level,
+        kind: p.kind,
+        status: p.status,
+      };
+    }
+    this.persisted.stopPause = out;
   }
 
   /**
@@ -712,6 +834,10 @@ export class WinnipegApp {
     await this.persist();
     this.saveFailed = this.lastSaveFailed;
     if (gen !== this.gen) return;
+    if (this.config.watches.length > 0) {
+      await this.readStatus(gen);
+      if (gen !== this.gen) return;
+    }
     await this.readStops(gen);
     if (gen !== this.gen) return;
     await this.readAdvisories(gen, start);
@@ -757,11 +883,12 @@ export class WinnipegApp {
   /**
    * One request, when its turn comes: after the one in flight, 1 s after the
    * start of the previous one, and with fewer than 50 started in the last
-   * minute. `null` when stopped meanwhile. A 429 pauses both services; a 5xx
-   * or another unexpected status pauses this one, even when the
-   * configuration changed while the request was out.
+   * minute. `null` when stopped meanwhile. A 429 pauses every service, even
+   * when the configuration changed while the request was out; a 5xx or
+   * another unexpected status pauses this service, unless `pauseService` is
+   * false (a stop: the caller pauses that stop).
    */
-  async call(url, gen, service) {
+  async call(url, gen, service, { pauseService = true } = {}) {
     for (;;) {
       if (gen !== this.gen) return null;
       if (this.inflight) {
@@ -787,7 +914,11 @@ export class WinnipegApp {
     this.lastRequestMono = sentAt;
     this.lastKeyedMono = sentAt;
     this.sentMono.push(sentAt);
-    const job = getJson(url, { fetchImpl: this.fetchImpl, timers: this.timers });
+    const job = getJson(url, {
+      fetchImpl: this.fetchImpl,
+      timers: this.timers,
+      signal: this.abort.signal,
+    });
     this.inflight = job.then(
       () => {},
       () => {},
@@ -799,8 +930,9 @@ export class WinnipegApp {
       this.inflight = null;
     }
     if (!result.ok && ['rate', 'server', 'http'].includes(result.kind)) {
-      // The limit is the key's: a 429 holds both services.
-      for (const s of result.kind === 'rate' ? SERVICES : [service]) this.startPause(s, result);
+      // The limit is the key's: a 429 holds every service.
+      if (result.kind === 'rate') for (const s of SERVICES) this.startPause(s, result);
+      else if (pauseService) this.startPause(service, result);
       if (gen !== this.gen) await this.persist();
     }
     return result;
@@ -848,9 +980,38 @@ export class WinnipegApp {
     this.learnt.set(watchKey(watch), { fingerprint: this.fingerprint(watch), name });
   }
 
+  /** Whether an Emergency Service Plan is in effect (read within 15 min). */
+  underPlan(mono = this.monotonic()) {
+    const s = this.serviceStatus;
+    return !!s?.plan && mono - s.readMono <= PLAN_BELIEVED;
+  }
+
+  /** The pause left for a stop, in ms (0 when none). */
+  stopPausedFor(id, mono = this.monotonic()) {
+    const until = this.stopPauses.get(id)?.untilMono ?? null;
+    return until === null ? 0 : Math.max(0, until - mono);
+  }
+
+  /** A 5xx or an unexpected status of one stop: that stop only, 1 min doubled up to 6 h. */
+  startStopPause(id, result) {
+    const before = this.stopPauses.get(id);
+    const level = Math.min((before?.level ?? 0) + 1, 30);
+    const mono = this.monotonic();
+    const duration = pauseLength(PAUSE_5XX_FIRST, level, result.retryAfter);
+    this.stopPauses.set(id, {
+      untilMono: Math.max(before?.untilMono ?? 0, mono + duration),
+      level,
+      kind: result.kind,
+      status: Number.isInteger(result.status) ? result.status : null,
+    });
+    this.syncStopPauses();
+  }
+
   /**
    * The schedule of each watched stop number: one request each (two slots on
-   * the same stop share it). A refused key stops the round at once.
+   * the same stop share it). A refused key stops the round at once; a stop in
+   * error pauses itself only, the next ones are read; every stop tried
+   * answering a 5xx (two at least) pauses the stop schedules.
    */
   async readStops(gen, watches = this.config.watches) {
     const byStop = new Map();
@@ -858,6 +1019,9 @@ export class WinnipegApp {
       if (!byStop.has(watch.id)) byStop.set(watch.id, []);
       byStop.get(watch.id).push(watch);
     }
+    let tried = 0;
+    let serverErrors = 0;
+    let lastServer = null;
     for (const [id, group] of byStop) {
       if (gen !== this.gen) return;
       const fail = (result) => {
@@ -868,12 +1032,28 @@ export class WinnipegApp {
         fail({ kind: guard });
         continue;
       }
-      if (this.isMissing(id, this.monotonic())) {
+      const mono = this.monotonic();
+      if (this.underPlan(mono)) {
+        // The documentation: stop there and tell the users.
+        fail({ kind: 'plan' });
+        for (const watch of group) await this.onPlan(watch, gen);
+        continue;
+      }
+      const stopPaused = this.stopPausedFor(id, mono);
+      if (stopPaused > 0) {
+        const p = this.stopPauses.get(id);
+        fail({ kind: p.kind, status: p.status, until: this.now() + stopPaused });
+        continue;
+      }
+      if (this.isMissing(id, mono)) {
         fail({ kind: 'stop_missing' });
         continue;
       }
-      const answer = await this.call(scheduleUrl(this.config.key, id, this.base), gen, 'schedule');
+      const answer = await this.call(scheduleUrl(this.config.key, id, this.base), gen, 'schedule', {
+        pauseService: false,
+      });
       if (answer === null || gen !== this.gen) return;
+      if (answer.kind !== 'paused') tried += 1;
       if (!answer.ok) {
         this.logger.warn(`Stop ${group.map(watchKey).join('+')}: not read (${answer.kind})`);
         if (answer.kind === 'key_refused') this.refuseKey();
@@ -882,9 +1062,23 @@ export class WinnipegApp {
           fail({ kind: 'stop_missing' });
           continue;
         }
+        if (answer.kind === 'http' && [401, 403].includes(answer.status)) {
+          // The key or the address, never one stop: the stop schedules pause.
+          this.startPause('schedule', answer);
+        } else if (['server', 'http'].includes(answer.kind)) {
+          if (answer.kind === 'server') {
+            serverErrors += 1;
+            lastServer = answer;
+          }
+          this.startStopPause(id, answer);
+          fail({ ...answer, until: this.now() + this.stopPausedFor(id) });
+          continue;
+        }
         fail(answer);
         continue;
       }
+      // The stop answered: its pause ends, whatever its content says.
+      if (this.stopPauses.delete(id)) this.syncStopPauses();
       const fresh = this.freshness(answer);
       if (fresh.kind) {
         fail(fresh);
@@ -907,6 +1101,95 @@ export class WinnipegApp {
         this.learn(watch, read.name);
         await this.onDepartures(watch, stopDepartures(watch, read), read.at, gen);
       }
+    }
+    // A general failure: every stop tried (two at least) answered a 5xx.
+    if (tried >= 2 && serverErrors === tried && gen === this.gen) {
+      this.logger.warn('Every stop answered a server error: the stop schedules pause');
+      this.startPause('schedule', lastServer);
+    }
+  }
+
+  /** An Emergency Service Plan: the departure texts say it; the counter is left, never 0. */
+  async onPlan(watch, gen) {
+    const ids = watchIds(this.gladys, watch);
+    if (!this.isCreated(ids) || gen !== this.gen) return;
+    const text = t(this.config.language, 'plan', { value: this.serviceStatus.value });
+    try {
+      await this.bounded(() =>
+        this.gladys.publishStates(
+          [FEATURES.NEXT, FEATURES.SECOND, FEATURES.SUMMARY].map((feature) => ({
+            device_feature_external_id: ids.feature(feature),
+            text,
+          })),
+        ),
+      );
+    } catch (err) {
+      this.logger.warn(`Stop ${watchKey(watch)}: plan not published (${err?.name ?? 'Error'})`);
+    }
+  }
+
+  /**
+   * The status of the service (regular or an Emergency Service Plan), one
+   * request; secondary: a failure never holds the departures (it is said),
+   * nothing it answers refuses the key.
+   */
+  async readStatus(gen) {
+    const guard = this.keyGuard('status');
+    if (guard) return;
+    const answer = await this.call(statusUrl(this.config.key, this.base), gen, 'status');
+    if (answer === null || gen !== this.gen) return;
+    const previous = this.serviceStatus;
+    // A failure is said; a plan read within 15 min still holds (underPlan).
+    const failed = (result) => {
+      this.statusFailure = failedResult(result, this.statusFailure);
+    };
+    if (!answer.ok) {
+      // A refusal or a 404 here is not the key's: the stop schedules decide.
+      const result = ['key_refused', 'not_found'].includes(answer.kind)
+        ? { status: answer.status, kind: 'http' }
+        : answer;
+      if (result !== answer) this.startPause('status', result);
+      this.logger.warn(`Service status not read (${answer.kind})`);
+      failed(result);
+      return;
+    }
+    const fresh = this.freshness(answer);
+    const read = fresh.kind ? null : readServiceStatus(answer.json);
+    let kind = fresh.kind ?? (read.ok ? null : read.kind);
+    if (!kind && read.at !== null && Math.abs(fresh.at - read.at) > STAMP_SKEW) kind = 'stale';
+    if (kind) {
+      this.logger.warn(`Service status not used (${kind})`);
+      failed({ kind, detail: fresh.detail });
+      return;
+    }
+    this.pauseUntilMono.status = null;
+    delete this.persisted.pause.status;
+    if (read.plan && !previous?.plan)
+      this.logger.warn(`Emergency Service Plan in effect (${read.value})`);
+    this.statusFailure = null;
+    this.serviceStatus = {
+      value: read.value,
+      plan: read.plan,
+      message: read.message,
+      readAt: read.at ?? fresh.at,
+      readMono: this.monotonic(),
+    };
+    const ids = networkIds(this.gladys);
+    if (!this.isCreated(ids) || gen !== this.gen) return;
+    const language = this.config.language;
+    const text = read.plan
+      ? t(language, 'plan', { value: read.value })
+      : read.value === 'regular'
+        ? t(language, 'regular')
+        : read.message || read.value;
+    try {
+      await this.bounded(() =>
+        this.gladys.publishStates([
+          { device_feature_external_id: ids.feature(FEATURES.SERVICE_STATUS), text },
+        ]),
+      );
+    } catch (err) {
+      this.logger.warn(`Service status not published (${err?.name ?? 'Error'})`);
     }
   }
 
@@ -961,6 +1244,11 @@ export class WinnipegApp {
     if (!this.config.advisories) return;
     const due = this.advisoriesDue;
     if (!force && due && start < due.dueMono - ADVISORIES_SLACK) return;
+    // Without a stop, the status of the service goes with the advisories.
+    if (!force && this.config.watches.length === 0) {
+      await this.readStatus(gen);
+      if (gen !== this.gen) return;
+    }
     const guard = this.keyGuard('advisories');
     if (guard) {
       this.recordAdvisoriesFailure({ kind: guard });
@@ -991,22 +1279,34 @@ export class WinnipegApp {
     }
     this.answered('advisories');
     this.advisoriesDue = { dueMono: start + ADVISORIES_INTERVAL, level: 0 };
-    await this.onAdvisories(read.advisories, read.at ?? fresh.at, gen);
+    this.persisted.advisoriesAt = { at: this.now() - (this.monotonic() - start), level: 0 };
+    if (read.dropped > 0) {
+      this.logger.warn(`Advisories: ${read.dropped} of another category left out`);
+    }
+    await this.onAdvisories(read.advisories, read.at ?? fresh.at, gen, read.dropped);
+  }
+
+  /** The wait after an advisories read at `level` (0: a success): 10 min, doubled on failure, 1 h at most. */
+  advisoriesDelay(level) {
+    return level === 0
+      ? ADVISORIES_INTERVAL
+      : Math.min(ADVISORIES_INTERVAL * 2 ** (level - 1), ADVISORIES_RETRY_MAX);
   }
 
   /** A failed advisories read: the next one 10 min later, then doubled, bounded to 1 h. */
   advisoriesFailed(start) {
     const level = Math.min((this.advisoriesDue?.level ?? 0) + 1, 10);
-    const delay = Math.min(ADVISORIES_INTERVAL * 2 ** (level - 1), ADVISORIES_RETRY_MAX);
-    this.advisoriesDue = { dueMono: start + delay, level };
+    this.advisoriesDue = { dueMono: start + this.advisoriesDelay(level), level };
+    this.persisted.advisoriesAt = { at: this.now() - (this.monotonic() - start), level };
   }
 
-  async onAdvisories(advisories, at, gen) {
+  async onAdvisories(advisories, at, gen, dropped = 0) {
     this.advisoriesResult = {
       ok: true,
       readAt: at,
       readMono: this.monotonic(),
       count: advisories.length,
+      dropped,
     };
     const ids = networkIds(this.gladys);
     if (this.isCreated(ids)) {
@@ -1019,7 +1319,7 @@ export class WinnipegApp {
             },
             {
               device_feature_external_id: ids.feature(FEATURES.ADVISORY_TEXT),
-              text: advisoryText(advisories, this.config.language),
+              text: advisoryText(advisories, this.config.language, dropped),
             },
           ]),
         );
@@ -1095,17 +1395,17 @@ export class WinnipegApp {
     let duration;
     if (result.kind === 'rate') {
       pause.level429 = Math.min(pause.level429 + 1, 30);
-      duration = PAUSE_429_FIRST * 2 ** (pause.level429 - 1);
+      duration = pauseLength(PAUSE_429_FIRST, pause.level429, result.retryAfter);
     } else {
       pause.level5xx = Math.min(pause.level5xx + 1, 30);
-      duration = PAUSE_5XX_FIRST * 2 ** (pause.level5xx - 1);
+      duration = pauseLength(PAUSE_5XX_FIRST, pause.level5xx, result.retryAfter);
     }
-    if (Number.isFinite(result.retryAfter) && result.retryAfter > duration) {
-      duration = result.retryAfter;
-    }
-    duration = Math.min(PAUSE_MAX, Math.max(PAUSE_MIN, duration));
     pause.kind = result.kind;
     pause.status = Number.isInteger(result.status) ? result.status : null;
+    // The key's print (8 bits): a restart with another key lifts a pause of the key.
+    const print = this.keyPrints(this.config?.key)?.a;
+    if (keyPause(pause) && print) pause.print = print;
+    else delete pause.print;
     const mono = this.monotonic();
     // A shorter pause never replaces a longer one.
     this.pauseUntilMono[service] = Math.max(this.pauseUntilMono[service] ?? 0, mono + duration);
@@ -1137,6 +1437,7 @@ export class WinnipegApp {
     const who = {
       schedule: { en: 'Stop schedules', fr: 'Horaires des arrêts' },
       advisories: { en: 'Service advisories', fr: 'Avis de service' },
+      status: { en: 'Service status', fr: 'État du service' },
     };
     for (const service of SERVICES) {
       const paused = this.pausedFor(service, mono);
@@ -1159,6 +1460,10 @@ export class WinnipegApp {
         text.en += ` (${f.detail > 0 ? '+' : ''}${f.detail} min)`;
         text.fr += ` (${f.detail > 0 ? '+' : ''}${f.detail} min)`;
       }
+      if (isTime(f.until)) {
+        text.en += `; this stop only, retried after ${formatTime(f.until, 'en')}`;
+        text.fr += ` ; cet arrêt seulement, nouvel essai après ${formatTime(f.until, 'fr')}`;
+      }
       return text;
     };
     const since = (r, limit) =>
@@ -1168,6 +1473,23 @@ export class WinnipegApp {
             fr: ` ; dernières données ${formatTime(r.lastOkAt, 'fr')}${mono - r.lastOkMono > limit ? ', périmées' : ''}, rien publié depuis`,
           }
         : { en: '; no data yet', fr: ' ; pas encore de données' };
+    const plan = this.serviceStatus;
+    const statusFailure = this.statusFailure;
+    if (this.underPlan(mono)) {
+      push(
+        `Service status: ${plan.value}, ${t('en', 'plan', { value: plan.value })}${plan.message ? ` ("${plan.message}")` : ''}; the stops are not read.`,
+        `État du service : ${plan.value}, ${t('fr', 'plan', { value: plan.value })}${plan.message ? ` (« ${plan.message} »)` : ''} ; les arrêts ne sont pas lus.`,
+      );
+    } else if (plan && !plan.plan && plan.value !== 'regular' && !statusFailure) {
+      push(`Service status: ${plan.value}.`, `État du service : ${plan.value}.`);
+    }
+    if (statusFailure && this.pausedFor('status', mono) <= 0) {
+      const w = why(statusFailure.failure);
+      push(
+        `Service status not read: ${w.en} (the departures are read all the same).`,
+        `État du service non lu : ${w.fr} (les départs sont lus quand même).`,
+      );
+    }
     const names = this.names();
     for (const watch of config.watches) {
       const key = watchKey(watch);
@@ -1205,9 +1527,15 @@ export class WinnipegApp {
       else if (r.ok) {
         const stale = mono - r.readMono > advisoriesStale;
         if (!stale && config.watches.length === 0) anyOk = true;
+        const other = r.dropped
+          ? {
+              en: ` (${r.dropped} of another category left out)`,
+              fr: ` (${r.dropped} d'une autre catégorie écarté(s))`,
+            }
+          : { en: '', fr: '' };
         text = {
-          en: `${r.count} in effect, read ${formatTime(r.readAt, 'en')}${stale ? ' (stale)' : ''}`,
-          fr: `${r.count} en cours, lus ${formatTime(r.readAt, 'fr')}${stale ? ' (périmés)' : ''}`,
+          en: `${r.count} in effect${other.en}, read ${formatTime(r.readAt, 'en')}${stale ? ' (stale)' : ''}`,
+          fr: `${r.count} en cours${other.fr}, lus ${formatTime(r.readAt, 'fr')}${stale ? ' (périmés)' : ''}`,
         };
       } else {
         const w = why(r.failure);
@@ -1286,10 +1614,20 @@ export class WinnipegApp {
 function failedResult(result, kept) {
   return {
     ok: false,
-    failure: { kind: result.kind, status: result.status, detail: result.detail },
+    failure: {
+      kind: result.kind,
+      status: result.status,
+      detail: result.detail,
+      until: result.until,
+    },
     lastOkAt: kept?.ok ? kept.readAt : (kept?.lastOkAt ?? null),
     lastOkMono: kept?.ok ? kept.readMono : (kept?.lastOkMono ?? null),
   };
+}
+
+/** An HTTP status read back from /data, or null. */
+function readStatusCode(value) {
+  return Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
 }
 
 /** The flat data of the scene trigger (≤ 30 keys, texts bounded). */

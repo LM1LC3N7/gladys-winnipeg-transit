@@ -89,6 +89,13 @@ export const PER_ROUTE = 6;
 /** An estimate this much later than the timetable is "late". */
 export const LATE_AFTER = MINUTE;
 
+/**
+ * The status of the service (an Emergency Service Plan or not) read with
+ * each round of the stops; a plan seen is believed this long without a new
+ * read (a failed status read never holds the departures).
+ */
+export const PLAN_BELIEVED = 15 * MINUTE;
+
 /** Advisory ids remembered (scene trigger), and for how long. */
 export const SEEN_MAX = 500;
 export const SEEN_KEEP = 30 * DAY;
@@ -124,6 +131,7 @@ export const FEATURES = Object.freeze({
   SUMMARY: 'summary',
   ADVISORIES: 'advisories',
   ADVISORY_TEXT: 'advisory_text',
+  SERVICE_STATUS: 'service_status',
 });
 
 /** The device kinds: one per watched stop, one for the network's advisories. */

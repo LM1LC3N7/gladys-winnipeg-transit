@@ -39,9 +39,13 @@ test('a refused key: never sent again on its own; the advisories are not read wi
   const s = await setup({ api: keyWorld(new Set([KEY])) });
   t.after(() => s.app.stop());
   await s.begin();
-  assert.equal(s.api.calls.length, 1, 'the second stop and the advisories wait');
+  assert.deepEqual(
+    s.api.calls.map((c) => c.kind),
+    ['status', 'schedule'],
+    'the second stop and the advisories wait; the status is never a refusal',
+  );
   await s.wait(3 * HOUR);
-  assert.equal(s.api.calls.length, 1);
+  assert.equal(s.api.calls.length, 2);
   assert.match(statusEn(s.fake), /refused the API key/);
   assert.equal(s.fake.connectionStatus.connected, false);
   assert.deepEqual(Object.keys(s.store.data.refused).sort(), ['a', 'b']);
@@ -53,16 +57,16 @@ test('the button retries a refused key once, a minute apart; a success lifts the
   const s = await setup({ api: keyWorld(refused), config: ONE });
   t.after(() => s.app.stop());
   await s.begin();
-  assert.equal(s.api.calls.length, 1);
+  assert.equal(s.api.count('schedule'), 1);
   await s.app.testConnection();
-  assert.equal(s.api.calls.length, 1, 'less than a minute after the refusal');
+  assert.equal(s.api.count('schedule'), 1, 'less than a minute after the refusal');
   await s.wait(60 * SECOND);
   const retried = s.app.testConnection();
   await s.wait(2 * SECOND);
   await retried;
-  assert.equal(s.api.calls.length, 2, 'one retry');
+  assert.equal(s.api.calls.length, 3, 'one retry (the status went once, before the refusal)');
   await s.wait(10 * MINUTE);
-  assert.equal(s.api.calls.length, 2, 'still refused: nothing on its own');
+  assert.equal(s.api.calls.length, 3, 'still refused: nothing on its own');
   refused.clear();
   await s.wait(60 * SECOND);
   const lifted = s.app.testConnection();
@@ -121,7 +125,8 @@ test('after a restart, two prints decide: a key sharing one of them only is trie
   const other = await setup({ config: { ...ONE, api_key: half }, store: createMemoryStore(data) });
   t.after(() => other.app.stop());
   await other.begin();
-  assert.equal(other.api.calls.length, 2);
+  assert.equal(other.api.count('schedule'), 1);
+  assert.equal(other.api.count('status'), 1);
   assert.equal(other.store.data.refused, null, 'accepted: the refusal is lifted');
 });
 
@@ -174,6 +179,7 @@ test('a 429 pauses both services, doubled, Retry-After kept when longer; kept in
   t.after(() => s.app.stop());
   await s.begin();
   assert.equal(s.api.count('advisories'), 0, 'the advisories wait too');
+  assert.ok(s.store.data.pause.status.until > START, 'and the status');
   assert.equal(s.store.data.pause.schedule.kind, 'rate');
   assert.ok(s.store.data.pause.advisories.until > START);
   // Paused 2 min from the first request: the rounds at 60 s and 120 s send nothing.
@@ -185,7 +191,7 @@ test('a 429 pauses both services, doubled, Retry-After kept when longer; kept in
   retryAfter = 1800;
   await s.wait(200 * SECOND);
   assert.equal(s.api.count('schedule'), 2, 'doubled pause');
-  await s.wait(40 * SECOND);
+  await s.wait(100 * SECOND);
   const before = s.api.count('schedule');
   assert.equal(before, 3);
   await s.wait(29 * MINUTE);
@@ -196,7 +202,7 @@ test('a 429 pauses both services, doubled, Retry-After kept when longer; kept in
   assert.equal(s.store.data.pause.schedule, undefined, 'a success ends the pause');
 });
 
-test('a 5xx pauses the stop schedules only; the advisories go on', async (t) => {
+test('a 5xx of the only stop pauses that stop only; the advisories go on', async (t) => {
   const api = createApi((call, a) =>
     call.kind === 'schedule'
       ? json('oops', { status: 502, date: a.clock.now() })
@@ -210,8 +216,9 @@ test('a 5xx pauses the stop schedules only; the advisories go on', async (t) => 
   assert.equal(s.api.count('schedule'), 1);
   assert.match(
     statusEn(s.fake),
-    /Stop schedules: Server error of the service \(HTTP 502\); paused until/,
+    /Winnipeg stop 10064: Server error of the service \(HTTP 502\); this stop only, retried after/,
   );
+  assert.equal(s.store.data.pause.schedule, undefined, 'one stop is no general failure');
 });
 
 test('a pause is never longer than 6 h, whatever the level kept in /data; one too long is not believed', async (t) => {
@@ -238,7 +245,8 @@ test('a pause is never longer than 6 h, whatever the level kept in /data; one to
   // The level 30 doubled: bounded to 6 h.
   const s2 = await setup({
     api: createApi((call, a) => json('x', { status: 503, date: a.clock.now() })),
-    config: ONE,
+    // Two stops in 5xx: a general failure, the pause of the stop schedules.
+    config: { ...ONE, stop2_number: '10620' },
     store: createMemoryStore({
       ...data,
       pause: { schedule: { until: null, kind: 'server', level5xx: 29 } },
@@ -246,7 +254,9 @@ test('a pause is never longer than 6 h, whatever the level kept in /data; one to
   });
   t.after(() => s2.app.stop());
   await s2.begin();
+  assert.equal(s2.store.data.pause.schedule.level5xx, 30);
   assert.ok(s2.store.data.pause.schedule.until - START <= 6 * HOUR + MINUTE);
+  assert.ok(s2.store.data.pause.schedule.until - START >= 6 * HOUR - MINUTE);
 });
 
 test('never more than 50 requests in a sliding minute, half the published 100', async (t) => {
@@ -427,12 +437,12 @@ test('a refusal seen in memory holds when an unreadable /data comes back without
   t.after(() => s.app.stop());
   await s.app.start(ONE);
   await s.wait(65 * SECOND);
-  assert.equal(s.api.calls.length, 1, 'refused');
+  assert.equal(s.api.count('schedule'), 1, 'refused');
   unreadable = false;
   await s.wait(15 * SECOND);
   assert.ok(store.data.refused, 'the refusal reaches /data');
   await s.wait(10 * MINUTE);
-  assert.equal(s.api.calls.length, 1, 'never sent again on its own');
+  assert.equal(s.api.calls.length, 2, 'never sent again on its own');
 });
 
 test('a pause started by the request in flight holds the request waiting behind it', async (t) => {

@@ -9,8 +9,9 @@
 //     departure", never left as a number), the departures within 30 minutes
 //     (counter, for the scenes) and the summary (text);
 //   - one for the service advisories of the network (`network:advisories`),
-//     when they are read: how many are in effect (counter) and the most
-//     urgent one (text).
+//     when they are read: how many are in effect (counter), the most
+//     urgent one (text) and the status of the service (text: regular, or an
+//     Emergency Service Plan).
 // No `poll_frequency`: the app reads the service at its own pace.
 // -----------------------------------------------------------------------------
 
@@ -81,6 +82,7 @@ export function buildNetworkDevice(gladys, language) {
     features: [
       counter(ids, FEATURES.ADVISORIES, t(language, 'advisoriesFeature'), true),
       text(ids, FEATURES.ADVISORY_TEXT, t(language, 'advisoryTextFeature')),
+      text(ids, FEATURES.SERVICE_STATUS, t(language, 'statusFeature')),
     ],
   };
 }

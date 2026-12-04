@@ -19,6 +19,20 @@ the notes of the version's GitHub Release.
   100), one request per stop and per read (one minute at least), the advisories every 10 minutes; pauses after a
   429 or a server error kept in `/data`; a refused key never sent again on its own.
 
+### Changed
+
+- A stop that answers an error pauses itself only: the other stops are read at each read; the stops all pause
+  together on a 429, a 401/403, or when every stop answers a server error.
+- The status of the service is read first: under an Emergency Service Plan, as the documentation asks, the stops
+  are not read and the devices, the status and a new "Service status" text say it.
+- Global advisories are kept; advisories of another category are said, never hidden behind "No service
+  advisory"; advisory ids read as strings.
+- A route label that cannot be read falls back to the next one (number, badge label, key); the filter matches
+  any of them.
+- A key change lifts only the pauses the key may have caused; the request in flight is cut at stop; the advisories
+  keep their 10-minute pace across a restart.
+- Test answers rewritten from the official API v4 documentation only, with invented values.
+
 ### Security
 
 - `ws` 8.23.1 in the lock (GHSA-37g9-w4hg-h9qr, dependency of the integration SDK).

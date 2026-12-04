@@ -56,26 +56,26 @@
   {
     "name": "a 429 pauses one service only",
     "file": "src/app.js",
-    "from": "for (const s of result.kind === 'rate' ? SERVICES : [service]) this.startPause(s, result);",
-    "to": "this.startPause(service, result);"
+    "from": "if (result.kind === 'rate') for (const s of SERVICES) this.startPause(s, result);",
+    "to": "if (result.kind === 'rate') this.startPause(service, result);"
   },
   {
     "name": "no pause at all",
     "file": "src/app.js",
-    "from": "for (const s of result.kind === 'rate' ? SERVICES : [service]) this.startPause(s, result);",
+    "from": "if (result.kind === 'rate') for (const s of SERVICES) this.startPause(s, result);\n      else if (pauseService) this.startPause(service, result);",
     "to": ""
   },
   {
     "name": "pause not bounded to 6 h",
     "file": "src/app.js",
-    "from": "duration = Math.min(PAUSE_MAX, Math.max(PAUSE_MIN, duration));",
-    "to": "duration = Math.max(PAUSE_MIN, duration);"
+    "from": "return Math.min(PAUSE_MAX, Math.max(PAUSE_MIN, duration));",
+    "to": "return Math.max(PAUSE_MIN, duration);"
   },
   {
     "name": "Retry-After ignored",
     "file": "src/app.js",
-    "from": "if (Number.isFinite(result.retryAfter) && result.retryAfter > duration) {",
-    "to": "if (false) {"
+    "from": "if (Number.isFinite(retryAfter) && retryAfter > duration) duration = retryAfter;",
+    "to": ""
   },
   {
     "name": "a pause started meanwhile ignored",
@@ -164,8 +164,8 @@
   {
     "name": "published for a device not created",
     "file": "src/app.js",
-    "from": "if (!this.isCreated(ids) || gen !== this.gen) return;",
-    "to": "if (gen !== this.gen) return;"
+    "from": "if (!this.isCreated(ids) || gen !== this.gen) return;\n    // Every value at every read",
+    "to": "if (gen !== this.gen) return;\n    // Every value at every read"
   },
   {
     "name": "merge drops a refusal of memory",
@@ -182,14 +182,14 @@
   {
     "name": "route filter ignored",
     "file": "src/watch.js",
-    "from": "if (routes.size > 0 && !routes.has(d.route)) continue;",
+    "from": "if (routes.size > 0 && !(d.aliases ?? [d.route]).some((label) => routes.has(label))) continue;",
     "to": ""
   },
   {
     "name": "another stop's answer published",
     "file": "src/wt.js",
-    "from": "if (!own) return { ok: false, kind: 'stop_mismatch' };",
-    "to": "if (!own && stops.length === 0) return { ok: false, kind: 'stop_mismatch' };"
+    "from": "if (readStopNumber(own.number) !== stop) return { ok: false, kind: 'stop_mismatch' };",
+    "to": ""
   },
   {
     "name": "any 500 is a refusal",
@@ -202,5 +202,107 @@
     "file": "src/wt.js",
     "from": "    if (size > max) {",
     "to": "    if (false) {"
+  },
+  {
+    "name": "Invalid API Key without its text/plain type (r1 I4, n° 34)",
+    "file": "src/wt.js",
+    "from": "if (response.status === 500 && /^text\\/plain\\b/i.test(contentType(response))) {",
+    "to": "if (response.status === 500) {"
+  },
+  {
+    "name": "Invalid API Key read without anchors (r1 I4, n° 35)",
+    "file": "src/wt.js",
+    "from": "const REFUSED_BODY = /^invalid api key\\.?$/i;",
+    "to": "const REFUSED_BODY = /invalid api key/i;"
+  },
+  {
+    "name": "a 200 that is not JSON accepted (r1 m6, n° 43)",
+    "file": "src/wt.js",
+    "from": "if (!/\\bjson\\b/i.test(contentType(response))) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "advisories query-time far from Date believed (r1 m6, n° 47)",
+    "file": "src/app.js",
+    "from": "if (!kind && read.at !== null && Math.abs(read.at - fresh.at) > STAMP_SKEW) kind = 'stale';",
+    "to": ""
+  },
+  {
+    "name": "a stop in error pauses the whole stop schedules (r1 I2)",
+    "file": "src/app.js",
+    "from": "else if (pauseService) this.startPause(service, result);",
+    "to": "else this.startPause(service, result);"
+  },
+  {
+    "name": "a stop in pause read all the same (r1 I2)",
+    "file": "src/app.js",
+    "from": "const stopPaused = this.stopPausedFor(id, mono);",
+    "to": "const stopPaused = 0;"
+  },
+  {
+    "name": "a general failure never pauses the stop schedules (r1 I2)",
+    "file": "src/app.js",
+    "from": "if (tried >= 2 && serverErrors === tried && gen === this.gen) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "a stop pause never lifted by an answer (r1 I2)",
+    "file": "src/app.js",
+    "from": "if (this.stopPauses.delete(id)) this.syncStopPauses();",
+    "to": ""
+  },
+  {
+    "name": "global advisories left out (r1 I3)",
+    "file": "src/wt.js",
+    "from": "const KEPT_CATEGORIES = ['transit', 'all', 'global', ''];",
+    "to": "const KEPT_CATEGORIES = ['transit', 'all', ''];"
+  },
+  {
+    "name": "advisories left out hidden behind none (r1 I3)",
+    "file": "src/watch.js",
+    "from": "return dropped > 0 ? t(language, 'onlyOther', { count: dropped }) : t(language, 'noAdvisory');",
+    "to": "return t(language, 'noAdvisory');"
+  },
+  {
+    "name": "Emergency Service Plan ignored (r1 I5)",
+    "file": "src/app.js",
+    "from": "      if (this.underPlan(mono)) {",
+    "to": "      if (false) {"
+  },
+  {
+    "name": "a failed status read holds the departures (r1 I5)",
+    "file": "src/app.js",
+    "from": "return !!s?.plan && mono - s.readMono <= PLAN_BELIEVED;",
+    "to": "return !!this.statusFailure || (!!s?.plan && mono - s.readMono <= PLAN_BELIEVED);"
+  },
+  {
+    "name": "a key change lifts a server pause (r1 m3)",
+    "file": "src/app.js",
+    "from": "if (!keyPause(this.persisted.pause[service])) continue;",
+    "to": ""
+  },
+  {
+    "name": "a restart with another key kept in a 429 pause (r1 m3)",
+    "file": "src/app.js",
+    "from": "if (keyPause(pause) && pause.print && pause.print !== keyPrint) continue;",
+    "to": ""
+  },
+  {
+    "name": "advisories read again at each restart (r1 m5)",
+    "file": "src/app.js",
+    "from": "if (this.advisoriesDue === null && lastAdvisories && lastAdvisories.at <= wall) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "stop() leaves the request in flight (r1 m4)",
+    "file": "src/app.js",
+    "from": "    this.gen += 1;\n    this.cutRequest();\n    this.cancelTimers();\n    await this.persist();",
+    "to": "    this.gen += 1;\n    this.cancelTimers();\n    await this.persist();"
+  },
+  {
+    "name": "an invalid route number fails the whole stop (r1 m1)",
+    "file": "src/wt.js",
+    "from": "    if (label && !labels.includes(label)) labels.push(label);",
+    "to": "    if (!label) break;\n    if (!labels.includes(label)) labels.push(label);"
   }
 ]

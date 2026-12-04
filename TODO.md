@@ -2,8 +2,8 @@
 
 ## Before announcing
 
-- [ ] Try it with a real key: the answers with a key were only simulated (the API v4 documentation and a real stop
-      schedule published as a test fixture by an open-source client, backspace/textabus, fetched from v4).
+- [ ] Try it with a real key: the answers with a key were only simulated, their shape written from the official API
+      v4 documentation only (its sample results need a login), with invented values.
 - [ ] Install it on a real Gladys 5.3+ and add a stop and the advisories: device creation, texts, the scene trigger.
 - [ ] Turn on "Private vulnerability reporting" (SECURITY.md points there).
 - [ ] Store metadata kept out of the manifest (no `keywords`): Winnipeg, bus, transit, departures, Manitoba.
@@ -17,8 +17,15 @@
 - [ ] The answer to a refused key with a key: the live answer without a key is HTTP 500, `text/plain`, body
       "Invalid API Key"; assumed the same for a wrong key.
 - [ ] `query-time` in the service advisories answer (read when present; the `Date` of the answer otherwise).
-- [ ] The `badge-label` of the new Primary Transit Network routes ("BLUE", "D19", "FX3"): the route label shown and
-      matched by the filter is `badge-label`, else `number`, else `key`.
+- [ ] The route labels of the Primary Transit Network routes ("BLUE", "D19", "FX3"): the label shown is the first
+      valid of `number`, `badge-label`, `key` (an invalid one is skipped); the filter matches any of them.
+- [ ] The service advisories: `key` (read as a string of 1 to 40 letters, digits, `-`, `_`), the values of
+      `category` (documented as `transit` or `all`; `global` kept too, any other left out and said), `updated-at`,
+      `priority`, `title`, `body`: field names from the documentation, values assumed.
+- [ ] The status of the service (`/v4/statuses/schedule.json`): its fields are documented (`name`, `value`, `message`,
+      `updated-at`), the object that wraps them is not: read under `status`, else at the root; `query-time` assumed.
+- [ ] A stop without service in the next two hours: `route-schedules` absent or empty, read as "no departure" (the stop
+      is named and `query-time` read).
 
 ## Decisions
 
@@ -43,9 +50,26 @@
   minutes (`category=transit`, which includes the global ones, `limit=50`), retried 10 min later then doubled up to
   1 h on failure. Sliding-minute cap of 50 requests (half the published 100, room for another use of the key), on
   top of the 1 s gap; the cap is in memory (a restart never reads sooner than the interval anyway).
-- **Pauses**: a 429 pauses both services (the limit is the key's), 2 min doubled up to 6 h, `Retry-After` kept when
-  longer; a 5xx or another unexpected status pauses that service, 1 min doubled up to 6 h; kept in /data, a pause
-  longer than 12 h in /data is not believed.
+- **Pauses** (r1 I2): a 429 pauses every service (the limit is the key's), 2 min doubled up to 6 h, `Retry-After`
+  kept when longer. A 5xx or another unexpected status (400...) of one stop pauses that stop only (1 min doubled up
+  to 6 h, kept in /data under a salted 64-bit print of the stop number); the other stops are read at each round. The
+  stop schedules pause as a whole when every stop tried in a round (two at least) answers a 5xx, or on a 401/403
+  (the key or the web application firewall, never one stop). The advisories and the status pause on their own 5xx.
+  A pause longer than 12 h in /data is not believed. A key change lifts the pauses of a 429, 401 or 403 only (r1
+  m3); after a restart, those pauses carry an 8-bit print of their key and a different key lifts them (a print
+  that coincides keeps them: the safe side).
+- **Emergency Service Plan** (r1 I5): the documentation's example says to check `statuses/schedule` first and,
+  under `esp-1` to `esp-3`, to stop and tell the users that the results may not be reliable. Read at each round
+  before the stops (with the advisories when there is no stop): under a plan, no stop is read, the departure texts
+  and the status say it (the counter is left, never 0), the advisories device shows it in a "Service status" text.
+  A plan seen is believed 15 min when the status cannot be read; a failed status read never holds the departures.
+  One more request per round (7 per minute at most with 5 stops).
+- **Advisory categories** (r1 I3): the server filters (`category=transit`); the client keeps `transit`, `all`,
+  `global` and no category, and counts the others, said in the status and in the text ("no bus advisory; N of
+  another category left out"), never "No service advisory".
+- **Request cut at stop** (r1 m4): one `AbortController` per configuration; `stop()` and a new configuration cut the
+  request in flight.
+- **Advisories pace across a restart** (r1 m5): the time and level of the last advisories read are in /data.
 - **Refused key**: only HTTP 500 `text/plain` "Invalid API Key" on a stop schedule (the primary service). The same
   answer on the advisories, a 401 and a 403 are never a refusal (pause "unexpected answer"). Kept as two salted
   8-bit prints with labels `a` and `b` in /data (1 key in 65,536 shares both); in the process, the refused key itself
@@ -62,9 +86,10 @@
   answer refuses (nothing published, status "far from its date"). The tests use dates where the old and the new
   rules agree.
 - **Departures**: the estimated departure time, else the scheduled one (arrival when the departure is absent);
-  "timetable" when no estimate or no bus is named (as mtransit's reading of v4); "N min late" from 1 min; a
-  cancelled scheduled stop is no departure. "No departure" is published only from an answer that names the stop
-  (v4 may list it once per effective period). A 404 is an unknown stop, asked again after 30 min.
+  "timetable" when no estimate or no bus is named; "N min late" from 1 min; a cancelled scheduled stop is no
+  departure. "No departure" is published only from an answer that names the stop (v4 returns a single stop; a list
+  is refused as a format error). A 404 is an unknown stop, asked again after 30 min. At most 6 departures per
+  route are asked (`max-results-per-route`), so the 30-minute counter counts 6 per route at most.
 - **Texts, not numbers** for the next and following departure: Gladys cannot clear a number.
 - **Scene trigger**: a new advisory id, updated within 24 h; the first read only learns; 10 events per read at
   most; ids kept 30 days (500 at most) in /data, written before the events leave.
@@ -73,8 +98,15 @@
   seen advisories united). `FileStore.load` tested with EACCES/EIO injected, EISDIR, truncated JSON, over 1 MB.
 - **Not done in 0.1.0**: stop search by name or near the house (the Stops service could do it, at the cost of
   requests), stop features, trip planner.
+- **Mutation** (r1): 17 mutants added for the corrections (the two "Invalid API Key" conditions, a 200 not JSON,
+  the advisories `query-time`, stop pauses, general failure, global category, plan, key pauses, restart pace,
+  request cut, route label).
 - **Mutation** (milestone 1): 34 mutants of the guards in `scripts/mutants.json`, run one at a time with
   `scripts/mutants.mjs` (copy of the repository, node_modules copied, baseline first): all killed. Four survivors of
   the first run got a test: the in-memory comparison of a key typed in the process (a twin refusal read back from
   /data), the pauses lifted by a key change, a pause started by the request in flight, a refusal of memory kept
   when /data comes back.
+
+## Next patch
+
+- [ ] `.github/workflows/ci.yml`: `timeout-minutes` on the jobs (r1 m8), with the shared template (chicago-transit too).

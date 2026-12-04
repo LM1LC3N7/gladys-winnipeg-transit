@@ -16,7 +16,14 @@
 //   - JSON is asked by the `.json` suffix; keys are hyphenated
 //     (`json-camel-case=false`, the documented default, asked explicitly);
 //   - the times are local Winnipeg times without offset;
-//   - v4 may give a stop as a list (one entry per effective period).
+//   - a stop schedule names one stop (v4 always returns a single stop);
+//   - the status of the service (Statuses service, `statuses/schedule`) is
+//     "regular" or "esp-1" to "esp-3" (an Emergency Service Plan): the
+//     documentation's example says to check it first and, under a plan, to
+//     stop there and tell the users that the results may not be reliable.
+//     Its fields (`name`, `value`, `message`, `updated-at`) are documented;
+//     the object that wraps them is not (sample results need a login), so it
+//     is read under `status` or at the root.
 // -----------------------------------------------------------------------------
 
 import {
@@ -49,6 +56,12 @@ export function scheduleUrl(key, stop, base = API_BASE) {
   return `${base}/stops/${encodeURIComponent(stop)}/schedule.json?${params}`;
 }
 
+/** The status of the schedule service (regular, or an Emergency Service Plan). */
+export function statusUrl(key, base = API_BASE) {
+  const params = new URLSearchParams({ 'json-camel-case': 'false', 'api-key': key });
+  return `${base}/statuses/schedule.json?${params}`;
+}
+
 /** The service advisories in effect (fixed-route transit, global included). */
 export function advisoriesUrl(key, base = API_BASE) {
   const params = new URLSearchParams({
@@ -67,13 +80,17 @@ export function advisoriesUrl(key, base = API_BASE) {
  * `not_found` (404), `http` (other status), `format`, `too_big`.
  * Never throws, never says the URL.
  */
-export async function getJson(target, { fetchImpl = fetch, timers = globalThis } = {}) {
+export async function getJson(target, { fetchImpl = fetch, timers = globalThis, signal } = {}) {
   const controller = new AbortController();
   let timedOut = false;
   const timer = timers.setTimeout(() => {
     timedOut = true;
     controller.abort();
   }, REQUEST_TIMEOUT);
+  // The app's stop cuts the request in flight (`signal`), never left to its 15 s.
+  const cut = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  signal?.addEventListener?.('abort', cut, { once: true });
   let response;
   try {
     response = await fetchImpl(target, {
@@ -84,6 +101,7 @@ export async function getJson(target, { fetchImpl = fetch, timers = globalThis }
     });
   } catch {
     timers.clearTimeout(timer);
+    signal?.removeEventListener?.('abort', cut);
     return { ok: false, kind: timedOut ? 'timeout' : 'network', serverDate: null };
   }
   const serverDate = readHttpDate(response.headers.get('date'));
@@ -127,6 +145,7 @@ export async function getJson(target, { fetchImpl = fetch, timers = globalThis }
     return { ok: false, kind: timedOut ? 'timeout' : 'network', ...base };
   } finally {
     timers.clearTimeout(timer);
+    signal?.removeEventListener?.('abort', cut);
     // A body left unread is released, never kept open.
     response.body?.cancel?.().catch?.(() => {});
   }
@@ -226,6 +245,26 @@ export function readRoute(value) {
     : null;
 }
 
+/**
+ * The labels of a route, valid ones only, in order: `number` (documented as
+ * "the route number, e.g., BLUE, FX4, D15, 224"), `badge-label` (its
+ * shorthand), `key`. A value present but invalid is skipped, never fatal.
+ */
+export function routeLabels(route) {
+  const labels = [];
+  for (const value of [route.number, route['badge-label'], route.key]) {
+    const label = readRoute(value);
+    if (label && !labels.includes(label)) labels.push(label);
+  }
+  return labels;
+}
+
+/** An advisory id as a string (`42`, `ab-12`), or null. */
+function readAdvisoryId(value) {
+  const text = typeof value === 'number' && Number.isInteger(value) ? String(value) : value;
+  return typeof text === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(text.trim()) ? text.trim() : null;
+}
+
 /** A stop number as a string, or null. */
 function readStopNumber(value) {
   const text = typeof value === 'number' && Number.isInteger(value) ? String(value) : value;
@@ -261,7 +300,7 @@ function readTimes(value) {
  * time is the estimated one, else the scheduled one (of the departure, else
  * of the arrival); `realtime` when an estimate is given and a bus is named.
  */
-export function readScheduledStop(item, route) {
+export function readScheduledStop(item, route, aliases = [route]) {
   if (!isObject(item) || !isObject(item.times)) return null;
   const cancelled =
     item.cancelled === undefined || item.cancelled === null ? false : readFlag(item.cancelled);
@@ -277,6 +316,7 @@ export function readScheduledStop(item, route) {
   return {
     id: readString(item.key, 40),
     route,
+    aliases,
     headsign: readString(variant.name, 80),
     time,
     scheduled,
@@ -296,24 +336,22 @@ export function readSchedule(json, stop) {
   if (!root) return { ok: false, kind: 'format' };
   const at = readWinnipegTime(json['query-time']);
   if (at === null) return { ok: false, kind: 'no_date' };
-  const stops = readList(root.stop);
-  if (!stops) return { ok: false, kind: 'format' };
-  const own = stops.find((s) => isObject(s) && readStopNumber(s.number) === stop);
-  if (!own) return { ok: false, kind: 'stop_mismatch' };
+  const own = root.stop;
+  if (!isObject(own)) return { ok: false, kind: 'format' };
+  if (readStopNumber(own.number) !== stop) return { ok: false, kind: 'stop_mismatch' };
   const schedules = readList(root['route-schedules']);
   if (!schedules) return { ok: false, kind: 'format' };
   const departures = [];
   const routes = [];
   for (const schedule of schedules) {
     if (!isObject(schedule) || !isObject(schedule.route)) return { ok: false, kind: 'unreadable' };
-    const route = readRoute(
-      schedule.route['badge-label'] ?? schedule.route.number ?? schedule.route.key,
-    );
+    const labels = routeLabels(schedule.route);
+    const route = labels[0];
     const items = readList(schedule['scheduled-stops']);
     if (!route || !items) return { ok: false, kind: 'unreadable' };
     if (!routes.includes(route)) routes.push(route);
     for (const item of items) {
-      const departure = readScheduledStop(item, route);
+      const departure = readScheduledStop(item, route, labels);
       if (!departure) return { ok: false, kind: 'unreadable' };
       departures.push(departure);
       if (departures.length > MAX_ITEMS) return { ok: false, kind: 'format' };
@@ -327,7 +365,7 @@ export function readSchedule(json, stop) {
 /** One advisory, or `null` when it lacks its key or its title. */
 export function readAdvisory(item) {
   if (!isObject(item)) return null;
-  const key = readStopNumber(item.key);
+  const key = readAdvisoryId(item.key);
   const title = plainText(item.title, 300);
   if (!key || !title) return null;
   const priority =
@@ -347,10 +385,18 @@ export function readAdvisory(item) {
 }
 
 /**
- * A service advisories answer: `{ ok: true, at, advisories }` (`at`: its
- * `query-time`, or null when it carries none), or `{ ok: false, kind }`
- * (`format`, `unreadable`). Only fixed-route transit and global advisories
- * are kept (the category the service documents); duplicates dropped.
+ * The categories kept: `transit` (fixed-route service) and `all` (global),
+ * the values the documentation names, and `global` (the word it uses for
+ * them; the value really sent is not documented); an advisory without a
+ * category is kept. The server already filters (`category=transit`).
+ */
+const KEPT_CATEGORIES = ['transit', 'all', 'global', ''];
+
+/**
+ * A service advisories answer: `{ ok: true, at, advisories, dropped }`
+ * (`at`: its `query-time`, or null when it carries none; `dropped`: how many
+ * advisories of another category were left out, never hidden), or
+ * `{ ok: false, kind }` (`format`, `unreadable`). Duplicates dropped.
  */
 export function readAdvisories(json) {
   if (!isObject(json)) return { ok: false, kind: 'format' };
@@ -360,11 +406,39 @@ export function readAdvisories(json) {
   const at = stamp === undefined || stamp === null ? null : readWinnipegTime(stamp);
   if (stamp !== undefined && stamp !== null && at === null) return { ok: false, kind: 'no_date' };
   const advisories = [];
+  const dropped = new Set();
   for (const item of list) {
     const advisory = readAdvisory(item);
     if (!advisory) return { ok: false, kind: 'unreadable' };
-    if (advisory.category && !['transit', 'all'].includes(advisory.category)) continue;
+    if (!KEPT_CATEGORIES.includes(advisory.category)) {
+      dropped.add(advisory.id);
+      continue;
+    }
     if (!advisories.some((a) => a.id === advisory.id)) advisories.push(advisory);
   }
-  return { ok: true, at, advisories };
+  return { ok: true, at, advisories, dropped: dropped.size };
+}
+
+// --- Service status ----------------------------------------------------------------
+
+/**
+ * A status answer: `{ ok: true, at, value, plan, message }` (`value`:
+ * `regular`, `esp-1`..., lower case; `plan`: an Emergency Service Plan is in
+ * effect; `at`: `query-time` or null), or `{ ok: false, kind }`.
+ */
+export function readServiceStatus(json) {
+  if (!isObject(json)) return { ok: false, kind: 'format' };
+  const status = isObject(json.status) ? json.status : json;
+  const value = readString(status.value, 20).toLowerCase();
+  if (!/^[a-z0-9-]{1,20}$/.test(value)) return { ok: false, kind: 'unreadable' };
+  const stamp = json['query-time'];
+  const at = stamp === undefined || stamp === null ? null : readWinnipegTime(stamp);
+  if (stamp !== undefined && stamp !== null && at === null) return { ok: false, kind: 'no_date' };
+  return {
+    ok: true,
+    at,
+    value,
+    plan: /^esp-/.test(value),
+    message: plainText(status.message, 200),
+  };
 }

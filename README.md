@@ -9,15 +9,18 @@ Winnipeg.
 It is not affiliated with, endorsed nor sponsored by Winnipeg Transit nor The
 City of Winnipeg, and it is not an official source. It was
 **never tested with a real key** nor on a real Gladys installation: the answers of the service are
-simulated in the tests from its documentation and from a real stop schedule
-published by an open-source client; only the answer to a missing key
+simulated in the tests, written from its official API v4 documentation only (no sample answer is
+public: they need a login), with invented values; the fields of the service advisories and the
+object that wraps the service status are assumed. Only the answer to a missing key
 ("Invalid API Key", HTTP 500) was seen live (2026-12-04).
 
 - User documentation: [English](docs/en.md), [français](docs/fr.md).
 - Key: free, from the [Open Data Web Service](https://api.winnipegtransit.com/home/api/v4)
   (sign up, accept the terms of use). The service allows 100 requests per
   minute per key and address; the integration sends at most 50 in any minute
-  (one per stop and per read, the advisories every 10 minutes).
+  (the status of the service and one request per stop at each read, the
+  advisories every 10 minutes). Under an Emergency Service Plan (`esp-*`), as
+  the documentation asks, no stop is read and the devices say so.
 - Terms: [terms of use of the service](https://api.winnipegtransit.com/home/terms)
   (no trade-mark of Winnipeg Transit or The City of Winnipeg, no implied
   affiliation); data under the PDDL. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

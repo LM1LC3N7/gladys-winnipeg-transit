@@ -10,9 +10,11 @@ ou à la Ville de Winnipeg, ni approuvée ou parrainée par elles, et ce n'est p
 une source officielle. Vérifiez sur winnipegtransit.com ou à l'arrêt avant de
 partir. Elle n'a **jamais été testée avec une vraie clé** ni sur une vraie
 installation Gladys par son auteur : les réponses de l'Open Data Web Service
-(API v4) ont été simulées dans les tests d'après sa documentation et une vraie
-réponse publiée par un client open source ; seule la réponse à une clé absente
-a été vue en vrai.
+(API v4) ont été simulées dans les tests d'après sa seule documentation
+officielle, avec des valeurs inventées (la documentation ne montre aucun
+exemple de réponse sans connexion) ; les champs des avis de service et la forme
+de l'état du service sont supposés. Seule la réponse à une clé absente a été
+vue en vrai.
 
 ## Pour commencer
 
@@ -47,15 +49,30 @@ des lignes différentes : ils partagent une requête.
 | Départs (30 min)         | compteur | pour les scènes, ex. « plus que 0 »                                                                                                                                 |
 | Départs                  | texte    | « 14:00 · 11 → Glenway 4, 11 min · BLUE → Downtown 6 min »                                                                                                          |
 | Avis de service en cours | compteur | sur l'appareil « Avis bus Winnipeg » : les avis du réseau de lignes régulières et les avis généraux                                                                 |
-| Avis de service          | texte    | l'avis le plus urgent (priorité 1 d'abord) et combien d'autres                                                                                                      |
+| Avis de service          | texte    | l'avis le plus urgent (priorité 1 d'abord) et combien d'autres ; les avis d'une autre catégorie sont signalés, jamais cachés                                        |
+| État du service          | texte    | « Service normal », ou le plan de service d'urgence en vigueur                                                                                                      |
 
 Les heures sont celles de Winnipeg. Le service donne les départs des deux
-prochaines heures. Chaque lecture publie toutes les valeurs : un départ qui a
+prochaines heures, 6 par ligne au plus (le compteur des 30 minutes en compte
+donc 6 par ligne au plus). Une ligne est affichée par son numéro (« BLUE »,
+« D15 », « 11 ») ; le filtre de lignes accepte aussi son libellé court. Chaque lecture publie toutes les valeurs : un départ qui a
 disparu devient « Aucun départ suivant (lu à 14:05) », jamais un nombre laissé
 derrière. Un trajet annulé n'est pas un départ. Une lecture en échec ou
 illisible ne publie **rien** (pas de 0) : la page de configuration dit
 pourquoi et depuis quand. Les textes du service (noms d'arrêt, destinations,
 avis) sont en anglais.
+
+**Plan de service d'urgence.** Chaque lecture demande d'abord l'état du
+service. Quand Winnipeg Transit applique un plan de service d'urgence
+(`esp-1` à `esp-3`, par exemple pendant une tempête de neige), sa
+documentation dit que les résultats peuvent être faux et demande aux
+applications de s'arrêter là et de prévenir leurs utilisateurs : les arrêts ne
+sont pas lus, leurs textes de départ deviennent « Plan de service d'urgence
+(esp-2) : selon le service, ses horaires peuvent être faux, voir
+winnipegtransit.com », le compteur garde sa dernière valeur (jamais 0) et la
+page de configuration le dit. Un plan vu reste cru 15 minutes si l'état ne
+peut pas être lu ; sinon, un état illisible ne bloque jamais les départs (la
+page le dit).
 
 Le déclencheur de scène **Nouvel avis de service des bus de Winnipeg** se
 déclenche une fois pour un avis vu pour la première fois, mis à jour dans les
@@ -65,18 +82,25 @@ disponibles pour la scène.
 
 ## Requêtes et limites
 
-- Une requête par numéro d'arrêt suivi et par lecture (une minute par défaut,
-  réglage « Intervalle de lecture », 60 à 900 s), et une requête pour les avis
-  toutes les 10 minutes. Une requête à la fois, à 1 s d'intervalle au moins.
+- À chaque lecture (une minute par défaut, réglage « Intervalle de lecture »,
+  60 à 900 s) : une requête pour l'état du service et une par numéro d'arrêt
+  suivi ; une requête pour les avis toutes les 10 minutes (rythme gardé après
+  un redémarrage). Une requête à la fois, à 1 s d'intervalle au moins.
 - Le service accepte **100 requêtes par minute** par clé et par adresse
   (documentation lue le 2026-12-04). L'intégration n'en envoie jamais plus de
-  50 en une minute (5 arrêts et les avis en font 6), pour que la même clé
-  puisse servir à autre chose.
-- Un 429 (« trop de requêtes ») met en pause les arrêts et les avis à partir
-  de 2 minutes, doublées jusqu'à 6 heures, plus longtemps si le service le
-  demande (`Retry-After`) ; une erreur du serveur ou une réponse inattendue
-  met ce service en pause à partir d'une minute, doublée jusqu'à 6 heures. Les
-  pauses sont gardées dans `/data`.
+  50 en une minute (l'état, 5 arrêts et les avis en font 7), pour que la même
+  clé puisse servir à autre chose.
+- Un 429 (« trop de requêtes ») met tout en pause à partir de 2 minutes,
+  doublées jusqu'à 6 heures, plus longtemps si le service le demande
+  (`Retry-After`). Une erreur du serveur ou une réponse inattendue pour un
+  arrêt ne met en pause **que cet arrêt**, à partir d'une minute, doublée
+  jusqu'à 6 heures : les autres arrêts sont lus à chaque lecture. Tous les
+  arrêts ne s'arrêtent ensemble que si chaque arrêt essayé dans une lecture
+  (deux au moins) répond une erreur du serveur, ou sur un HTTP 401 ou 403 (la
+  clé ou l'adresse, pas un arrêt). Une erreur du serveur des avis ou de l'état
+  met celui-ci en pause. Les pauses sont gardées dans `/data` (un arrêt sous
+  une empreinte salée, jamais son numéro) ; une autre clé lève les pauses d'un
+  429, 401 ou 403, pas celles d'une erreur du serveur.
 - Si le service **refuse la clé** (sa réponse « Invalid API Key » pour un
   arrêt), plus rien n'est envoyé avec elle, même après un redémarrage, tant
   que vous ne saisissez pas une autre clé ou n'appuyez pas sur **Voir la
@@ -108,6 +132,14 @@ les avis. Messages courants :
   redemandé après 30 minutes.
 - « Diffère de l'horloge de cette machine » : réglez l'horloge de la machine
   qui fait tourner Gladys.
+- « Loin de sa date » : une vieille copie d'une réponse, ou une base de fuseaux
+  horaires périmée sur la machine (le Manitoba reste à UTC-5 toute l'année
+  depuis novembre 2026) : mettez à jour l'intégration (son image apporte les
+  fuseaux de Node), puis le système.
+- « Cet arrêt seulement, nouvel essai après… » : le service a répondu une
+  erreur pour cet arrêt ; les autres continuent.
+- « Plan de service d'urgence » : voir winnipegtransit.com ; les arrêts sont
+  relus dès la fin du plan.
 - « Le fichier d'état de /data est illisible » : l'intégration tourne en
   mémoire, n'écrase jamais le fichier et le relit toutes les 10 secondes.
 

@@ -39,6 +39,7 @@ test('first round: one request per stop, then the advisories; texts and counters
   assert.deepEqual(
     s.api.calls.map((c) => [c.kind, c.stop]),
     [
+      ['status', null],
       ['schedule', '10064'],
       ['schedule', '10620'],
       ['advisories', null],
@@ -49,14 +50,14 @@ test('first round: one request per stop, then the advisories; texts and counters
   }
   assert.equal(s.api.peak, 1, 'one request at a time');
   assert.deepEqual(published(s.fake, F(1, '10064', 'next')), [
-    '11 → Glenway in 4 min (14:04, 2 min late)',
+    '11 → Testwood Loop in 4 min (14:04, 2 min late)',
   ]);
   assert.deepEqual(published(s.fake, F(1, '10064', 'second')), [
     'BLUE → Downtown in 6 min (14:06)',
   ]);
   assert.deepEqual(published(s.fake, F(1, '10064', 'departures')), [3]);
   assert.deepEqual(published(s.fake, F(1, '10064', 'summary')), [
-    '14:00 · 11 → Glenway 4, 11 min · BLUE → Downtown 6 min',
+    '14:00 · 11 → Testwood Loop 4, 11 min · BLUE → Downtown 6 min',
   ]);
   assert.deepEqual(published(s.fake, NF('advisories')), [0]);
   assert.deepEqual(published(s.fake, NF('advisory_text')), ['No service advisory']);
@@ -143,9 +144,9 @@ test('cancelled stops, the timetable, the due bus, the 3-hour horizon', async (t
   const s = await setup({ api, config: { api_key: KEY, stop1_number: '10064' } });
   t.after(() => s.app.stop());
   await s.begin();
-  assert.deepEqual(published(s.fake, F(1, '10064', 'next')), ['11 → Glenway due (14:00)']);
+  assert.deepEqual(published(s.fake, F(1, '10064', 'next')), ['11 → Testwood Loop due (14:00)']);
   assert.deepEqual(published(s.fake, F(1, '10064', 'second')), [
-    '11 → Glenway in 7 min (14:07, timetable)',
+    '11 → Testwood Loop in 7 min (14:07, timetable)',
   ]);
   assert.deepEqual(published(s.fake, F(1, '10064', 'departures')), [2]);
 });
@@ -155,7 +156,7 @@ test('French texts in Winnipeg time', async (t) => {
   t.after(() => s.app.stop());
   await s.begin();
   assert.deepEqual(published(s.fake, F(1, '10064', 'next')), [
-    '11 → Glenway dans 4 min (14:04, 2 min de retard)',
+    '11 → Testwood Loop dans 4 min (14:04, 2 min de retard)',
   ]);
   assert.match(s.fake.connectionStatus.message.fr, /heure de Winnipeg/);
 });
@@ -315,6 +316,6 @@ test('the device name: the name typed, else the stop and its name from the servi
   await s.app.start(config);
   assert.deepEqual(names().slice(0, 2), ['Winnipeg stop 10064', 'Work']);
   await s.wait(20 * SECOND);
-  assert.deepEqual(names().slice(0, 2), ['10064 WB Portage@Main 10064', 'Work']);
+  assert.deepEqual(names().slice(0, 2), ['10064 Test Av@Sample 10064', 'Work']);
   for (const name of names()) assert.ok([...name].length <= 30, name);
 });

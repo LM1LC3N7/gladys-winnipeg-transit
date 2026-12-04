@@ -33,13 +33,13 @@ pushing.
 ```
 index.js                          SDK wiring only: handlers registered before connect()
 src/app.js                        WinnipegApp: rounds, pace (1 s gap, 50 a minute), pauses, refused key, status, trigger
-src/wt.js                         one bounded GET, strict reading of Stop Schedules and Service Advisories (API v4)
+src/wt.js                         one bounded GET, strict reading of Stop Schedules, Service Advisories, Statuses (API v4)
 src/time.js                       Winnipeg local times (no offset in the API)
 src/watch.js                      what a stop sees: its departures, minutes, texts; the advisory texts
 src/config.js                     strict reading of the configuration (manifest `config_schema`), key never echoed
 src/devices.js                    one read-only device per stop slot (id = slot and stop number), one for advisories
 src/i18n.js                       every text, English and French
-src/store.js                      /data state (last attempt, pauses, refused key prints, advisories seen)
+src/store.js                      /data state (last attempt, pauses, stop pauses, refused key prints, advisories seen)
 gladys-assistant-integration.json manifest: name, config_schema, action, scene trigger, image...
 docs/en.md, docs/fr.md            user documentation, re-hosted by Gladys (mandatory)
 test/                             node --test, fake Gladys of the SDK, virtual clock (test/kit), synthetic answers
@@ -54,7 +54,10 @@ published: never more than 50 in a sliding minute, one at a time, 1 s apart; a r
 "Invalid API Key" on a stop schedule, nothing else) is never sent again until it changes or the button's retry
 succeeds; HTTP 401/403 and anything the advisories answer are never a refusal; never sooner than the interval
 (restart, reconnection, unchanged configuration, Discovery; the button only retries a refused key); nothing
-published for a failed or unreadable answer, nor "no departure" from an answer that does not name the stop. Terms
+published for a failed or unreadable answer, nor "no departure" from an answer that does not name the stop; a
+stop in error pauses itself only (every stop in 5xx, a 401/403 or a 429 pause more); under an Emergency Service
+Plan (`statuses/schedule` = `esp-*`) no stop is read, as the documentation asks. Test answers: written from the
+official v4 documentation only, invented values; no third-party fixture. Terms
 of use: no mark of Winnipeg Transit or The City of Winnipeg in the name, no logo, no implied affiliation.
 
 ## Rules

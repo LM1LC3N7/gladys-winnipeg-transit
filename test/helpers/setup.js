@@ -5,9 +5,12 @@
 // function: a JSON body (200, dated by the virtual clock), a Response,
 // 'timeout' (never answers), 'network' (refused), or a promise of one of them.
 //
-// The answers follow the shape of real API v4 answers (a stop schedule
-// published as a test fixture by an open-source client, the field names of
-// the official documentation); no real key is used in this project.
+// The answers are simulated: their shape is written from the official API v4
+// documentation only (the field names of the Stop Schedules, Stops, Routes,
+// Service Advisories and Statuses pages; the sample results need a login and
+// were never seen), every value is invented. The object that wraps a status
+// and the fields of an advisory beyond those documented are assumed. No real
+// key is used in this project.
 // -----------------------------------------------------------------------------
 
 import { createFakeGladys } from '@gladysassistant/integration-sdk/testing';
@@ -50,7 +53,7 @@ export const ND = `ext:${SELECTOR}:network:advisories`;
 
 /** One scheduled stop, `minutes` ahead of `now`, estimated `late` minutes after the timetable. */
 export function scheduled(now, minutes, over = {}) {
-  const { late = 0, bus = true, estimated = true, cancelled = 'false', variant, key } = over;
+  const { late = 0, bus = true, estimated = true, cancelled = false, variant, key } = over;
   const at = now + minutes * MINUTE;
   const plan = local(at - late * MINUTE);
   const times = {
@@ -58,24 +61,26 @@ export function scheduled(now, minutes, over = {}) {
     ...(estimated ? { estimated: local(at) } : {}),
   };
   return {
-    key: key ?? `2799${Math.round(minutes * 10)}-43`,
+    key: key ?? `sched-${Math.round(minutes * 10)}`,
+    'trip-key': 'trip-0001',
     cancelled,
     times: { arrival: { ...times }, departure: { ...times } },
-    variant: variant ?? { key: '11-1-G', name: 'Glenway' },
-    ...(bus ? { bus: { key: 331, 'bike-rack': 'false', wifi: 'false' } } : {}),
+    variant: variant ?? { key: 'var-11-a', name: 'Testwood Loop' },
+    ...(bus ? { bus: { key: 'bus-0042', 'bike-rack': true, wifi: false } } : {}),
   };
 }
 
 /** One route schedule. */
-export const routeSchedule = (route, stops) => ({
+export const routeSchedule = (route, stops, over = {}) => ({
   route: {
     key: route,
     number: route,
-    name: `Route ${route}`,
+    name: `Test route ${route}`,
     'customer-type': 'regular',
     coverage: 'regular',
     'badge-label': route,
-    'badge-style': { 'background-color': '#ffffff' },
+    'badge-style': { 'background-color': '#123456', 'border-color': '#123456', color: '#ffffff' },
+    ...over,
   },
   'scheduled-stops': stops,
 });
@@ -84,16 +89,14 @@ export const routeSchedule = (route, stops) => ({
 export function scheduleDoc(now, number, routes, over = {}) {
   const stop = {
     key: Number(number),
-    name: over.name ?? `WB Portage@Main ${number}`,
+    name: over.name ?? `Test Av@Sample ${number}`,
     number: Number(number),
-    direction: 'Westbound',
-    side: 'Nearside',
-    centre: { geographic: { latitude: 49.8954, longitude: -97.1385 } },
+    direction: 'Northbound',
+    side: 'Farside',
   };
   return {
     'stop-schedule': {
-      // v4 may list the stop once per effective period.
-      stop: over.stopList ? [stop, stop] : stop,
+      stop,
       'route-schedules': routes,
     },
     'query-time': over.queryTime ?? local(now),
@@ -113,9 +116,18 @@ export function advisory(id, now, over = {}) {
     priority: 2,
     title: `Synthetic advisory ${id}`,
     body: '<p>Route 11 is on a <b>detour</b> &amp; delayed.</p>',
+    // `key` and `category` values assumed (not documented with a value).
     category: 'transit',
     'updated-at': local(now - 10 * MINUTE),
     ...over,
+  };
+}
+
+/** A status answer (fields as documented; the wrapping object assumed). */
+export function statusDoc(now, value = 'regular', { message = 'Synthetic status message' } = {}) {
+  return {
+    status: { name: 'schedule', value, message, 'updated-at': local(now - MINUTE) },
+    'query-time': local(now),
   };
 }
 
@@ -149,10 +161,11 @@ export function kindOf(url) {
   const m = /^\/v4\/stops\/(\d+)\/schedule\.json$/.exec(u.pathname);
   if (m) return { kind: 'schedule', stop: m[1] };
   if (u.pathname === '/v4/service-advisories.json') return { kind: 'advisories', stop: null };
+  if (u.pathname === '/v4/statuses/schedule.json') return { kind: 'status', stop: null };
   return { kind: 'other', stop: null };
 }
 
-/** The default service: route 11 in 4 and 11 min, BLUE in 6 min; no advisory. */
+/** The default service: regular status; route 11 in 4 and 11 min, BLUE in 6 min; no advisory. */
 export function defaultWorld(call, api) {
   const now = api.clock.now();
   switch (call.kind) {
@@ -165,6 +178,8 @@ export function defaultWorld(call, api) {
       ]);
     case 'advisories':
       return advisoriesDoc(now, []);
+    case 'status':
+      return statusDoc(now);
     default:
       return 'network';
   }

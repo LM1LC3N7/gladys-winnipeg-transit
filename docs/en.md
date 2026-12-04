@@ -9,8 +9,10 @@ sponsored by Winnipeg Transit nor The City of Winnipeg, and it is not an
 official source. Check winnipegtransit.com or the stop before you travel. It
 was **never tested with a real key** nor on a real Gladys installation by its
 author: the answers of the Open Data Web Service (API v4) were simulated in
-the tests from its documentation and from a real answer published by an
-open-source client; only the answer to a missing key was seen live.
+the tests from its official documentation only, with invented values (the
+documentation shows no sample answer without a login); the fields of the
+service advisories and the shape of the service status are assumed. Only the
+answer to a missing key was seen live.
 
 ## Get started
 
@@ -44,14 +46,27 @@ different routes: they share one request.
 | Departures (30 min)          | counter | for scenes, e.g. "more than 0"                                                                                                |
 | Departures                   | text    | "14:00 · 11 → Glenway 4, 11 min · BLUE → Downtown 6 min"                                                                      |
 | Service advisories in effect | counter | on the "Winnipeg bus advisories" device: the advisories of fixed-route transit and the global ones                            |
-| Service advisory             | text    | the most urgent advisory (priority 1 first) and how many more                                                                 |
+| Service advisory             | text    | the most urgent advisory (priority 1 first) and how many more; advisories of another category are said, never hidden          |
+| Service status               | text    | "Regular service", or the Emergency Service Plan in effect                                                                    |
 
 The times are Winnipeg times. The service gives the departures of the next two
-hours. Every read publishes every value: a departure that is gone becomes "No
+hours, 6 per route at most (so the 30-minute counter counts 6 per route at
+most). A route is shown by its number ("BLUE", "D15", "11"); the routes filter
+also accepts its short badge label. Every read publishes every value: a departure that is gone becomes "No
 following departure (read 14:05)", never a number left behind. A cancelled
 trip is not a departure. A failed or unreadable read publishes **nothing** (no
 0): the configuration page says why and since when. The texts of the service
 (stop names, destinations, advisories) are in English.
+
+**Emergency Service Plan.** Each read first asks the status of the service.
+When Winnipeg Transit runs an Emergency Service Plan (`esp-1` to `esp-3`, for
+example in a snow storm), its documentation says the results may not be
+reliable and asks applications to stop there and tell their users: the stops
+are not read, their departure texts become "Emergency Service Plan (esp-2):
+the service says its times may not be reliable, see winnipegtransit.com", the
+counter keeps its last value (never 0), and the configuration page says it. A
+plan seen is believed 15 minutes when the status cannot be read; a status that
+cannot be read otherwise never holds the departures (the page says it).
 
 The scene trigger **New Winnipeg bus service advisory** fires once for an
 advisory seen for the first time, when it was updated within the last 24
@@ -60,17 +75,24 @@ text, priority (1 high, 5 low) and id are available to the scene.
 
 ## Requests and limits
 
-- One request per watched stop number and per read (one minute by default,
-  setting "Read interval", 60 to 900 s), and one request for the advisories
-  every 10 minutes. One request at a time, 1 s apart at least.
+- At each read (one minute by default, setting "Read interval", 60 to 900
+  s): one request for the status of the service and one per watched stop
+  number; one request for the advisories every 10 minutes (kept across a
+  restart). One request at a time, 1 s apart at least.
 - The service allows **100 requests per minute** per key and per address
   (documentation read on 2026-12-04). The integration never sends more than
-  50 in any minute (5 stops and the advisories make 6), so the same key can
-  serve something else.
-- A 429 ("too many requests") pauses both the stops and the advisories from 2
-  minutes, doubled up to 6 hours, longer when the service says so
-  (`Retry-After`); a server error or an unexpected answer pauses that service
-  from 1 minute, doubled up to 6 hours. The pauses are kept in `/data`.
+  50 in any minute (the status, 5 stops and the advisories make 7), so the
+  same key can serve something else.
+- A 429 ("too many requests") pauses everything from 2 minutes, doubled up
+  to 6 hours, longer when the service says so (`Retry-After`). A server error
+  or an unexpected answer for one stop pauses **that stop only** from 1
+  minute, doubled up to 6 hours: the other stops are read at each read. The
+  stops all pause together only when every stop tried in a read (two at
+  least) answers a server error, or on an HTTP 401 or 403 (the key or the
+  address, not a stop). A server error of the advisories or of the status
+  pauses that one. The pauses are kept in `/data` (a stop under a salted
+  print, never its number); another key lifts the pauses of a 429, 401 or
+  403, not those of a server error.
 - If the service **refuses the key** (its answer "Invalid API Key" to a stop),
   nothing is sent with it any more, even after a restart, until you type
   another key or press **Show the last read / retry the key**, which sends one
@@ -101,6 +123,14 @@ the advisories stand. Common messages:
   after 30 minutes.
 - "Differs from the clock of this machine": set the clock of the machine that
   runs Gladys.
+- "Far from its date": an old copy of an answer, or a time zone database that
+  is out of date on the machine (Manitoba stays on UTC-5 all year from
+  November 2026): update the integration (its image brings the time zone data
+  of Node), then the operating system.
+- "This stop only, retried after...": the service answered an error for that
+  stop; the others go on.
+- "Emergency Service Plan": see winnipegtransit.com; the stops are read again
+  once the plan ends.
 - "The state file of /data is unreadable": the integration runs from memory,
   never overwrites the file, and reads it again every 10 seconds.
 

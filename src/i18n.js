@@ -13,6 +13,14 @@ const TEXTS = {
     noDeparture: 'No departure in the next 2 hours',
     nextIn: ({ label, minutes }) => `next: ${label} in ${minutes} min`,
     noAdvisory: 'No service advisory',
+    onlyOther: ({ count }) =>
+      count === 1
+        ? 'No bus advisory; 1 advisory of another category left out'
+        : `No bus advisory; ${count} advisories of another category left out`,
+    plan: ({ value }) =>
+      `Emergency Service Plan (${value}): the service says its times may not be reliable, see winnipegtransit.com`,
+    regular: 'Regular service',
+    statusFeature: 'Service status',
     noNext: ({ clock }) => `No departure in the next 2 hours (read ${clock})`,
     noSecond: ({ clock }) => `No following departure (read ${clock})`,
     departsIn: ({ label, minutes, clock }) => `${label} in ${minutes} min (${clock})`,
@@ -34,6 +42,14 @@ const TEXTS = {
     noDeparture: 'Aucun départ dans les 2 prochaines heures',
     nextIn: ({ label, minutes }) => `prochain : ${label} dans ${minutes} min`,
     noAdvisory: 'Aucun avis de service',
+    onlyOther: ({ count }) =>
+      count === 1
+        ? "Aucun avis pour les bus ; 1 avis d'une autre catégorie écarté"
+        : `Aucun avis pour les bus ; ${count} avis d'une autre catégorie écartés`,
+    plan: ({ value }) =>
+      `Plan de service d'urgence (${value}) : selon le service, ses horaires peuvent être faux, voir winnipegtransit.com`,
+    regular: 'Service normal',
+    statusFeature: 'État du service',
     noNext: ({ clock }) => `Aucun départ dans les 2 prochaines heures (lu à ${clock})`,
     noSecond: ({ clock }) => `Aucun départ suivant (lu à ${clock})`,
     departsIn: ({ label, minutes, clock }) => `${label} dans ${minutes} min (${clock})`,
@@ -163,8 +179,8 @@ const FAILURES = {
     fr: "la réponse n'a pas d'heure utilisable, rien publié",
   },
   stale: {
-    en: 'the time inside the answer is far from its date (an old copy), nothing published',
-    fr: "l'heure dans la réponse est loin de sa date (une vieille copie), rien publié",
+    en: 'the time inside the answer is far from its date (an old copy, or an out-of-date time zone database on this machine), nothing published',
+    fr: "l'heure dans la réponse est loin de sa date (une vieille copie, ou une base de fuseaux horaires périmée sur cette machine), rien publié",
   },
   clock: {
     en: 'the time of the answer differs from the clock of this machine (set the clock of the machine, or a cache serves an old answer): nothing published',
@@ -187,6 +203,10 @@ const FAILURES = {
     fr: "le service a refusé la clé d'API (« Invalid API Key ») : plus rien n'est envoyé avec elle tant que la clé ne change pas ou que le bouton « Voir la dernière lecture / réessayer la clé » ne réussit pas",
   },
   paused: { en: 'not read (pause)', fr: 'non lu (pause)' },
+  plan: {
+    en: 'Emergency Service Plan in effect: the service says its times may not be reliable, not read (see winnipegtransit.com)',
+    fr: "plan de service d'urgence en vigueur : selon le service, ses horaires peuvent être faux, non lu (voir winnipegtransit.com)",
+  },
 };
 
 export function failure(kind, status, lang) {

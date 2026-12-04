@@ -18,10 +18,11 @@ The data obtained through the service is licensed under the Open Data Commons Pu
 (PDDL, https://api.winnipegtransit.com/home/licence). The request limit is published on the API overview: 100
 requests per key, per IP address and per minute.
 
-No code of Winnipeg Transit is used: the client is written from the API v4 documentation (overview, Stop
-Schedules, Stops, Service Advisories pages) and the observed answer to a missing key. The test answers are
-synthetic, shaped after the documentation and after a real stop schedule published as a test fixture by an
-open-source client; no captured data is redistributed.
+No code of Winnipeg Transit is used: the client is written from the API v4 documentation (overview, example,
+Stop Schedules, Stops, Routes, Service Advisories and Statuses pages) and the observed answer to a missing key.
+The test answers are synthetic: their shape is written from that documentation only (its sample results need a
+login and were never seen), every value is invented, and the fields of the advisories and the object that wraps
+the status are assumed. No third-party code nor captured data is used or redistributed.
 
 ## gladys-testkit
 

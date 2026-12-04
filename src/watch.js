@@ -33,7 +33,7 @@ export function stopDepartures(watch, read) {
   const routes = new Set(watch.routes);
   const departures = [];
   for (const d of read.departures) {
-    if (routes.size > 0 && !routes.has(d.route)) continue;
+    if (routes.size > 0 && !(d.aliases ?? [d.route]).some((label) => routes.has(label))) continue;
     if (d.cancelled) continue;
     const minutes = place(read.at, d.time);
     if (minutes === null) continue;
@@ -119,13 +119,19 @@ export function sortAdvisories(advisories) {
     (a, b) =>
       (a.priority ?? 9) - (b.priority ?? 9) ||
       (b.updated ?? 0) - (a.updated ?? 0) ||
-      Number(b.id) - Number(a.id),
+      (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
   );
 }
 
-/** The advisory text of the device: the most urgent one, and how many more. */
-export function advisoryText(advisories, language) {
-  if (advisories.length === 0) return t(language, 'noAdvisory');
+/**
+ * The advisory text of the device: the most urgent one, and how many more.
+ * "No service advisory" only when none was left out: advisories of another
+ * category are said, never hidden behind "none".
+ */
+export function advisoryText(advisories, language, dropped = 0) {
+  if (advisories.length === 0) {
+    return dropped > 0 ? t(language, 'onlyOther', { count: dropped }) : t(language, 'noAdvisory');
+  }
   const [top] = sortAdvisories(advisories);
   const more =
     advisories.length > 1
