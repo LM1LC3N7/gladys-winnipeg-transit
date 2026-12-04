@@ -1,0 +1,206 @@
+[
+  {
+    "name": "a refused key sent again on its own",
+    "file": "src/app.js",
+    "from": "if (this.isRefused() && !this.probing) return 'key_refused';",
+    "to": "if (false) return 'key_refused';"
+  },
+  {
+    "name": "the button cannot retry a refused key",
+    "file": "src/app.js",
+    "from": "if (this.isRefused() && !this.probing) return 'key_refused';",
+    "to": "if (this.isRefused()) return 'key_refused';"
+  },
+  {
+    "name": "no memory comparison: a twin key refused",
+    "file": "src/app.js",
+    "from": "if (this.refusedKey !== undefined) return this.refusedKey === key;",
+    "to": "if (false) return this.refusedKey === key;"
+  },
+  {
+    "name": "one print only after a restart",
+    "file": "src/app.js",
+    "from": "return prints.a === refused.a && prints.b === refused.b;",
+    "to": "return prints.a === refused.a;"
+  },
+  {
+    "name": "a refusal never recorded",
+    "file": "src/app.js",
+    "from": "if (answer.kind === 'key_refused') this.refuseKey();",
+    "to": ""
+  },
+  {
+    "name": "advisories Invalid API Key taken as refusal",
+    "file": "src/app.js",
+    "from": "        ? { kind: 'http', status: answer.status }",
+    "to": "        ? (this.refuseKey(), { kind: 'key_refused' })"
+  },
+  {
+    "name": "a key change keeps the refusal",
+    "file": "src/app.js",
+    "from": "    if (this.lastKey !== undefined && this.lastKey !== config.key) {",
+    "to": "    if (false) {"
+  },
+  {
+    "name": "no minute cap",
+    "file": "src/app.js",
+    "from": "if (this.sentMono.length >= MINUTE_CAP) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "no 1 s gap",
+    "file": "src/app.js",
+    "from": "const wait = this.lastRequestMono + REQUEST_GAP - mono;",
+    "to": "const wait = 0;"
+  },
+  {
+    "name": "a 429 pauses one service only",
+    "file": "src/app.js",
+    "from": "for (const s of result.kind === 'rate' ? SERVICES : [service]) this.startPause(s, result);",
+    "to": "this.startPause(service, result);"
+  },
+  {
+    "name": "no pause at all",
+    "file": "src/app.js",
+    "from": "for (const s of result.kind === 'rate' ? SERVICES : [service]) this.startPause(s, result);",
+    "to": ""
+  },
+  {
+    "name": "pause not bounded to 6 h",
+    "file": "src/app.js",
+    "from": "duration = Math.min(PAUSE_MAX, Math.max(PAUSE_MIN, duration));",
+    "to": "duration = Math.max(PAUSE_MIN, duration);"
+  },
+  {
+    "name": "Retry-After ignored",
+    "file": "src/app.js",
+    "from": "if (Number.isFinite(result.retryAfter) && result.retryAfter > duration) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "a pause started meanwhile ignored",
+    "file": "src/app.js",
+    "from": "if (this.pausedFor(service) > 0) return { ok: false, kind: 'paused' };",
+    "to": ""
+  },
+  {
+    "name": "a pause of /data too long believed",
+    "file": "src/app.js",
+    "from": "if (pause.until - wall > PAUSE_BELIEVED) continue;",
+    "to": ""
+  },
+  {
+    "name": "restart reads at once",
+    "file": "src/app.js",
+    "from": "wait = Math.max(0, last + this.interval - wall);",
+    "to": "wait = 0;"
+  },
+  {
+    "name": "unreadable /data reads at once",
+    "file": "src/app.js",
+    "from": "wait = Math.max(0, this.startMono + REFRESH_MIN * SECOND - mono);",
+    "to": "wait = 0;"
+  },
+  {
+    "name": "a /data date in the future believed",
+    "file": "src/app.js",
+    "from": "else if (isTime(last) && last > this.now()) {",
+    "to": "else if (false) {"
+  },
+  {
+    "name": "an unreadable /data overwritten",
+    "file": "src/app.js",
+    "from": "if (!this.loaded || this.storeStatus === 'unreadable') return false;",
+    "to": "if (!this.loaded) return false;"
+  },
+  {
+    "name": "attempt time not written before the round",
+    "file": "src/app.js",
+    "from": "    this.persisted.lastAttemptAt = this.now();\n",
+    "to": ""
+  },
+  {
+    "name": "button not spaced a minute",
+    "file": "src/app.js",
+    "from": "if (last !== null && this.monotonic() - last < REFRESH_MIN * SECOND) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "wrong clock believed",
+    "file": "src/app.js",
+    "from": "if (Math.abs(skew) > CLOCK_SKEW) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "query-time far from Date believed",
+    "file": "src/app.js",
+    "from": "if (Math.abs(read.at - fresh.at) > STAMP_SKEW) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "unknown stop asked at every round",
+    "file": "src/app.js",
+    "from": "return !!entry && mono - entry.mono < MISSING_RETRY - ADVISORIES_SLACK;",
+    "to": "return false;"
+  },
+  {
+    "name": "advisories at every round",
+    "file": "src/app.js",
+    "from": "if (!force && due && start < due.dueMono - ADVISORIES_SLACK) return;",
+    "to": ""
+  },
+  {
+    "name": "advisories first read announces",
+    "file": "src/app.js",
+    "from": "const baseline = !previous;",
+    "to": "const baseline = false;"
+  },
+  {
+    "name": "old advisory announced",
+    "file": "src/app.js",
+    "from": "if (at - advisory.updated <= FRESH_ADVISORY) fresh.push(advisory);",
+    "to": "fresh.push(advisory);"
+  },
+  {
+    "name": "published for a device not created",
+    "file": "src/app.js",
+    "from": "if (!this.isCreated(ids) || gen !== this.gen) return;",
+    "to": "if (gen !== this.gen) return;"
+  },
+  {
+    "name": "merge drops a refusal of memory",
+    "file": "src/app.js",
+    "from": "    if (key && this.refusedKey === key) {",
+    "to": "    if (false) {"
+  },
+  {
+    "name": "cancelled trips published",
+    "file": "src/watch.js",
+    "from": "    if (d.cancelled) continue;\n",
+    "to": ""
+  },
+  {
+    "name": "route filter ignored",
+    "file": "src/watch.js",
+    "from": "if (routes.size > 0 && !routes.has(d.route)) continue;",
+    "to": ""
+  },
+  {
+    "name": "another stop's answer published",
+    "file": "src/wt.js",
+    "from": "if (!own) return { ok: false, kind: 'stop_mismatch' };",
+    "to": "if (!own && stops.length === 0) return { ok: false, kind: 'stop_mismatch' };"
+  },
+  {
+    "name": "any 500 is a refusal",
+    "file": "src/wt.js",
+    "from": "if (text !== null && REFUSED_BODY.test(text.trim())) {",
+    "to": "if (text !== null) {"
+  },
+  {
+    "name": "body not bounded",
+    "file": "src/wt.js",
+    "from": "    if (size > max) {",
+    "to": "    if (false) {"
+  }
+]
