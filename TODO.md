@@ -29,6 +29,7 @@
 
 ## Decisions
 
+- **Logo (2026-12-09)**: none (forbidden): https://api.winnipegtransit.com/home/terms (no trade-mark, official mark, emblem or logo of Winnipeg Transit or The City of Winnipeg without written consent); holder The City of Winnipeg read there. Trademark notice added.
 - **Version 0.1.0** set by hand in package.json, package-lock.json, the manifest and its `docker_image`
   (`ghcr.io/lm1lc3n7/gladys-winnipeg-transit:0.1.0`). Never pinned in the tests nor in `src/` (the User-Agent reads
   package.json).

@@ -43,3 +43,5 @@ The rules of the project are in [CLAUDE.md](CLAUDE.md), the decisions in
 
 Apache-2.0 for the code of this repository. The data read at run time is
 Winnipeg Transit's, under the PDDL (see the notices).
+
+Winnipeg Transit and its logo are trademarks of The City of Winnipeg. This integration is unofficial and is not affiliated with, endorsed or sponsored by The City of Winnipeg.

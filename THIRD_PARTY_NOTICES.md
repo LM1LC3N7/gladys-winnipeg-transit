@@ -32,3 +32,5 @@ the status are assumed. No third-party code nor captured data is used or redistr
 
 The only runtime dependency is `@gladysassistant/integration-sdk` (Apache-2.0); its license ships in
 `node_modules/@gladysassistant/integration-sdk/LICENSE` of the image.
+
+Winnipeg Transit and its logo are trademarks of The City of Winnipeg. This integration is unofficial and is not affiliated with, endorsed or sponsored by The City of Winnipeg.

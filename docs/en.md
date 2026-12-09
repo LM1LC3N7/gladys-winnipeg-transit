@@ -139,3 +139,5 @@ the advisories stand. Common messages:
 The Open Data Web Service is used under its terms of use (a revocable licence,
 any lawful purpose, queries may be limited). Its data is under the Public
 Domain Dedication and Licence (PDDL). See `THIRD_PARTY_NOTICES.md`.
+
+Winnipeg Transit and its logo are trademarks of The City of Winnipeg. This integration is unofficial and is not affiliated with, endorsed or sponsored by The City of Winnipeg.

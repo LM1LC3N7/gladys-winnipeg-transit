@@ -10,6 +10,10 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+### Changed
+
+- Trademark notice for Winnipeg Transit (no logo: the terms of use forbid it without written consent)
+
 ## [0.1.1] - 2026-12-04
 
 ### Added

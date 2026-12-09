@@ -149,3 +149,5 @@ L'Open Data Web Service est utilisé selon ses conditions d'utilisation (une
 licence révocable, tout usage légal, les requêtes peuvent être limitées). Ses
 données sont sous la Public Domain Dedication and Licence (PDDL). Voir
 `THIRD_PARTY_NOTICES.md`.
+
+Winnipeg Transit et son logo sont des marques de la Ville de Winnipeg. Cette intégration est non officielle, sans lien avec la Ville de Winnipeg ni approuvée par la Ville de Winnipeg.
