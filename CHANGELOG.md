@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-09
+
 ### Changed
 
 - Trademark notice for Winnipeg Transit (no logo: the terms of use forbid it without written consent)
@@ -43,5 +45,6 @@ the notes of the version's GitHub Release.
 
 - `ws` 8.23.1 in the lock (GHSA-37g9-w4hg-h9qr, dependency of the integration SDK).
 
-[Unreleased]: https://github.com/LM1LC3N7/gladys-winnipeg-transit/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/LM1LC3N7/gladys-winnipeg-transit/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/LM1LC3N7/gladys-winnipeg-transit/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/LM1LC3N7/gladys-winnipeg-transit/releases/tag/v0.1.1

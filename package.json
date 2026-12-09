@@ -1,6 +1,6 @@
 {
   "name": "gladys-winnipeg-transit",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Gladys Assistant external integration for Winnipeg buses: next departures at watched stops and service advisories, from the Winnipeg Transit Open Data Web Service (API v4).",
   "type": "module",
